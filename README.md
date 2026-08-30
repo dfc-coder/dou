@@ -1,120 +1,51 @@
 # Dou
 
-> TypeScript, with Go underneath.
+> **TypeScript, with Go underneath.**  
+> **One runtime. One way.**
 
-Dou is a TypeScript-native runtime written in Go.
+Dou is a **TypeScript-first** runtime written in Go, with Goja as its single JavaScript engine.
 
 It explores one question:
 
 > What would a TypeScript runtime look like if it were designed with Go's philosophy from the beginning?
 
-Dou deliberately favors simplicity, explicitness, composition and one obvious way to do things.
+Dou favors simplicity, explicitness, composition, small APIs, and one obvious native path.
 
-## Thesis
+## Status
 
-TypeScript is Dou's native source language.
-
-Dou is not a JavaScript runtime with TypeScript added as an optional preprocessing step. A Dou program enters the runtime as TypeScript, is understood by a Go-native TypeScript frontend, and is only then lowered to JavaScript for execution by Goja.
+M0 implements the first complete vertical slice:
 
 ```text
-TypeScript source
-      │
-      ▼
-Dou TypeScript frontend
-  parse + validate + understand
-      │
-      ▼
-JavaScript execution form
-      │
-      ▼
+.ts
+ ↓
+esbuild Transform (Go API)
+ ↓
+JavaScript in memory
+ ↓
+Dou owner loop
+ ↓
 Goja
-      │
-      ▼
-Dou runtime
-  modules · concurrency · I/O · stdlib · lifecycle
-      │
-      ▼
-Go
+ ↓
+console.log
+ ↓
+stdout
 ```
 
-The JavaScript produced between the frontend and Goja is an internal execution representation. It is not Dou's programming model.
+The temporary esbuild frontend makes M0 **TypeScript-first**, not yet TypeScript-native in the strong sense. The target architecture is to replace the lowering implementation with the official TypeScript frontend in Go once it exposes a stable embeddable API.
 
-Goja provides JavaScript language semantics. Dou defines the TypeScript platform around it.
+JavaScript is an internal execution representation. It is not Dou's programming model.
 
-## What native TypeScript means
-
-For Dou, "native TypeScript" means:
-
-- `.ts` is the primary program format, not an optional mode.
-- TypeScript syntax is parsed and validated inside the Dou toolchain.
-- The TypeScript frontend is implemented in Go and ships with Dou.
-- Running a TypeScript program requires no Node.js, npm, `tsc`, or external JavaScript toolchain.
-- Dou owns the path from TypeScript source to execution.
-- Lowering to JavaScript is an implementation detail required by Goja, not a user-facing compilation workflow.
-
-Native TypeScript does **not** mean that Goja executes TypeScript syntax directly, nor that Dou must preserve runtime types that TypeScript itself erases.
-
-Type information may later be used where it creates clear runtime value, but that is not required for Dou to be TypeScript-native.
-
-## Go underneath
-
-Go is not only Dou's implementation language. Its design philosophy constrains the runtime.
-
-- one runtime
-- one native module model
-- one dependency model
-- one concurrency model
-- explicit dependencies
-- small orthogonal APIs
-- a small standard library
-- simple distribution
-- boring tooling
-
-The runtime, platform APIs, scheduling, I/O, tooling and distribution belong to Go.
-
-## One obvious way
-
-Dou should not inherit every historical JavaScript convention merely because it exists.
-
-Native Dou code should have one preferred way to import code, declare dependencies, perform concurrency, run tests and build programs.
-
-Compatibility may be added where it provides substantial value, but compatibility must not define Dou's architecture.
-
-## Non-goals
-
-Dou is not:
-
-- Node rewritten in Go
-- Bun rewritten in Go
-- a Node compatibility project
-- a new JavaScript engine
-- a collection of interchangeable JavaScript backends
-- an attempt to support every historical JavaScript module or package convention
-
-Goja is Dou's JavaScript engine. There is no engine selection layer in the native architecture.
-
-## Design test
-
-Every new capability must answer:
-
-1. Does this make Dou meaningfully more capable?
-2. Does it introduce a second way to do something Dou already supports?
-3. Does this responsibility belong to TypeScript, Goja, or Dou?
-4. Can the complete execution path still be explained simply?
-
-If the added complexity is larger than the capability it enables, it does not belong in Dou.
-
-## First proof
-
-The first proof of the thesis is intentionally small:
+## Run
 
 ```bash
-dou run main.ts
-```
+go build ./cmd/dou
 
-```ts
+cat > main.ts <<'TS'
 const name: string = "world"
 console.log(`hello ${name}`)
+TS
+
+./dou run main.ts
 ```
 
 Expected output:
@@ -123,27 +54,115 @@ Expected output:
 hello world
 ```
 
-For this to count as a proof of Dou's thesis, the path must be:
+## M0 concurrency foundation
+
+A `goja.Runtime` has a single logical owner. Go work may run concurrently, but workers never call Goja directly.
 
 ```text
-main.ts
-  ↓
-Go-native TypeScript frontend
-  ↓
-JavaScript
-  ↓
-Goja
-  ↓
-Dou runtime
-  ↓
-stdout
+Go worker goroutine
+       │
+       │ pure Go work
+       ▼
+     result
+       │
+       │ Post
+       ▼
+Dou owner loop
+       │
+       ▼
+    Goja VM
 ```
 
-The first proof intentionally excludes Node compatibility, npm, HTTP, filesystem APIs, timers, workers, AOT, bundling, package management and alternate JavaScript engines.
+The internal runtime provides three primitives:
+
+- `Ref`: keep the runtime alive while host work is outstanding;
+- `Post`: enqueue completion work for the Goja owner;
+- `Unref`: release liveness after the completion has been delivered.
+
+Goja owns Promise job semantics. Dou does not implement a second microtask queue.
+
+M0 does **not** expose timers, filesystem, HTTP, networking, workers, or other public async APIs yet.
+
+## TypeScript direction
+
+Today:
+
+```text
+TypeScript
+ ↓
+esbuild lowering in Go
+ ↓
+Goja
+```
+
+Target:
+
+```text
+TypeScript
+ ↓
+official TypeScript frontend in Go
+parse + check + emit
+ ↓
+Goja
+```
+
+Dou does not build its own TypeScript compiler and does not require Node.js, npm, or an external `tsc` to run M0 programs.
+
+## Go underneath
+
+Go is both the implementation language and a design constraint:
+
+- one JavaScript engine: Goja;
+- one owner for each VM;
+- goroutines for concurrent host work;
+- explicit dependencies;
+- small orthogonal APIs;
+- standard Go build and test tooling;
+- no CGO requirement;
+- no engine registry or backend selection layer.
+
+## Not Bento v2
+
+Bento is useful reference material for runtime mechanisms, especially host bridges and single-owner JavaScript execution.
+
+Dou does not use Bento as a roadmap. It does not inherit Node compatibility, CommonJS, engine abstraction, AOT, or module decisions just because Bento implements them.
+
+> Study mechanisms, not decisions.
+
+## M0 boundaries
+
+M0 intentionally contains no:
+
+- Node compatibility;
+- CommonJS;
+- package manager;
+- module resolver;
+- bundling;
+- public filesystem/network/HTTP APIs;
+- timers;
+- workers;
+- engine abstraction;
+- frontend registry;
+- semantic TypeScript type checking.
+
+The absence of semantic type checking in M0 is deliberate: esbuild performs syntax transformation, not a `tsc --noEmit` equivalent.
+
+## Verify
+
+```bash
+go test ./...
+go test -race ./...
+go build ./cmd/dou
+```
+
+## Design documents
+
+- [`docs/BDD-M0.md`](docs/BDD-M0.md) — executable behavior and acceptance criteria.
+- [`docs/SDD-M0.md`](docs/SDD-M0.md) — technical design and architectural decisions.
 
 ## North star
 
-A Dou program should feel unsurprising:
+Eventually, the runtime should feel unsurprising:
 
 ```bash
 dou run main.ts
@@ -152,12 +171,6 @@ dou build main.ts
 dou fmt
 ```
 
-Dependencies should be visible.
-
-APIs should compose.
-
-Distribution should be boring.
-
-The architecture should be understandable.
+Those commands are direction, not all M0 features.
 
 **One runtime. One way.**
