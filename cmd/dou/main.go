@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,7 +11,7 @@ import (
 	"github.com/dfc-coder/dou/internal/runtime"
 )
 
-const usage = "usage: dou run <file>"
+const usage = "usage: dou run <file.ts>"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -25,7 +26,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	source, err := os.ReadFile(filename)
 	if err != nil {
-		fmt.Fprintf(stderr, "%s: %v\n", filename, err)
+		fmt.Fprintln(stderr, err)
 		return 1
 	}
 
@@ -35,7 +36,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	rt := runtime.New(stdout)
+	rt, err := runtime.New(stdout)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	if err := rt.Run(filename, code); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -46,7 +51,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 func parseArgs(args []string) (string, error) {
 	if len(args) != 2 {
-		return "", fmt.Errorf("%s", usage)
+		return "", errors.New(usage)
 	}
 	if args[0] != "run" {
 		return "", fmt.Errorf("unknown command %q; %s", args[0], usage)
