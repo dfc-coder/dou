@@ -122,7 +122,7 @@ func TestRunValidatesCompleteModuleGraphBeforeExecution(t *testing.T) {
 		{
 			name: "unsupported mutable export",
 			files: map[string]string{
-				"main.ts": `import { value } from "./value.ts"; console.log(value)`,
+				"main.ts":  `import { value } from "./value.ts"; console.log(value)`,
 				"value.ts": `console.log("value"); export let value = 1`,
 			},
 			wantError: "mutable runtime exports",
