@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dfc-coder/dou/internal/module"
 	"github.com/dop251/goja"
 )
 
@@ -14,7 +15,7 @@ func TestRunExecutesJavaScript(t *testing.T) {
 	var stdout bytes.Buffer
 	r := newTestRuntime(t, &stdout)
 
-	if err := r.Run("main.ts", []byte(`console.log("hello")`)); err != nil {
+	if err := r.Run(singleModule("main.ts", `console.log("hello")`)); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	if got := stdout.String(); got != "hello\n" {
@@ -26,7 +27,7 @@ func TestRunConsoleLogFormatsPrimitiveArguments(t *testing.T) {
 	var stdout bytes.Buffer
 	r := newTestRuntime(t, &stdout)
 
-	if err := r.Run("main.ts", []byte(`console.log("answer", 42, true, null, undefined)`)); err != nil {
+	if err := r.Run(singleModule("main.ts", `console.log("answer", 42, true, null, undefined)`)); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	if got := stdout.String(); got != "answer 42 true null undefined\n" {
@@ -38,15 +39,15 @@ func TestConsoleLogWriterFailureIsCatchableJavaScriptException(t *testing.T) {
 	stdout := &failOnceWriter{}
 	r := newTestRuntime(t, stdout)
 
-	source := []byte(`
+	source := `
 try {
   console.log("first")
 } catch (err) {
   console.log("caught")
 }
-`)
+`
 
-	if err := r.Run("main.ts", source); err != nil {
+	if err := r.Run(singleModule("main.ts", source)); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	if got := stdout.buf.String(); got != "caught\n" {
@@ -57,7 +58,7 @@ try {
 func TestRunPropagatesUncaughtException(t *testing.T) {
 	r := newTestRuntime(t, &bytes.Buffer{})
 
-	err := r.Run("main.ts", []byte(`throw new Error("boom")`))
+	err := r.Run(singleModule("main.ts", `throw new Error("boom")`))
 	if err == nil {
 		t.Fatal("Run() error = nil, want JavaScript exception")
 	}
@@ -69,21 +70,55 @@ func TestRunPropagatesUncaughtException(t *testing.T) {
 	}
 }
 
+func TestRunCompilesCompleteProgramBeforeExecution(t *testing.T) {
+	var stdout bytes.Buffer
+	r := newTestRuntime(t, &stdout)
+
+	program := module.Program{Modules: []module.Module{
+		{Path: "first.ts", Code: wrapper(`console.log("first")`, `{}`)},
+		{Path: "broken.ts", Code: []byte(`(function(__dou_imports) { const = })`)},
+	}}
+
+	if err := r.Run(program); err == nil {
+		t.Fatal("Run() error = nil, want compile failure")
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout = %q, want empty", stdout.String())
+	}
+}
+
+func TestRunExecutesDependenciesBeforeImporter(t *testing.T) {
+	var stdout bytes.Buffer
+	r := newTestRuntime(t, &stdout)
+
+	program := module.Program{Modules: []module.Module{
+		{Path: "dependency.ts", Code: wrapper(`console.log("dependency"); const value = 42`, `{value:value}`)},
+		{Path: "main.ts", Dependencies: []int{0}, Code: wrapper(`const value = __dou_imports[0]["value"]; console.log("main", value)`, `{}`)},
+	}}
+
+	if err := r.Run(program); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if got := stdout.String(); got != "dependency\nmain 42\n" {
+		t.Fatalf("stdout = %q", got)
+	}
+}
+
 func TestRuntimeResolvesPromiseThroughPostedCompletion(t *testing.T) {
 	var stdout bytes.Buffer
 	r := newTestRuntime(t, &stdout)
 
-	source := []byte(`
-var resolveExternal;
+	source := `
+globalThis.resolveExternal = undefined;
 var promise = new Promise(function(resolve) {
-  resolveExternal = resolve;
+  globalThis.resolveExternal = resolve;
 });
 promise.then(function(value) {
   console.log(value);
 });
-`)
+`
 
-	// This task runs after the entry script on the owner. It takes the liveness
+	// This task runs after the entry module on the owner. It takes the liveness
 	// reference before handing pure Go work to a worker goroutine.
 	r.Post(func(*goja.Runtime) error {
 		r.Ref()
@@ -108,12 +143,23 @@ promise.then(function(value) {
 		return nil
 	})
 
-	if err := r.Run("promise.ts", source); err != nil {
+	if err := r.Run(singleModule("promise.ts", source)); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	if got := stdout.String(); got != "done\n" {
 		t.Fatalf("stdout = %q, want %q", got, "done\n")
 	}
+}
+
+func singleModule(filename, source string) module.Program {
+	return module.Program{Modules: []module.Module{{
+		Path: filename,
+		Code: wrapper(source, `{}`),
+	}}}
+}
+
+func wrapper(body, exports string) []byte {
+	return []byte("(function(__dou_imports) {\n\"use strict\";\n" + body + "\nreturn " + exports + ";\n})")
 }
 
 func newTestRuntime(t *testing.T, stdout io.Writer) *Runtime {
