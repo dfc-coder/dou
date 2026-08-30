@@ -78,18 +78,18 @@ Por defecto quedan rechazados:
 ```text
 Factory sin múltiples construcciones reales
 Manager sin lifecycle real que administrar
-Provider como indirecta innecesaria
-Registry con una sola implementación
-Strategy con una sola estrategia
-Adapter alrededor de una dependencia que Dou eligió deliberadamente
-Interface definida por el consumidor antes de que exista sustitución real
+Provider sin múltiples proveedores reales
+Registry sin descubrimiento dinámico real
+Strategy sin estrategias reales
+Adapter para una única implementación concreta
+Interface creada sólo “por testabilidad” o “por si cambia”
 ```
 
-Una interfaz pequeña puede ser correcta cuando surge naturalmente de composición, testabilidad o comportamiento realmente intercambiable. No se prohíben interfaces; se prohíben interfaces especulativas.
+Una abstracción debe reducir complejidad presente, no desplazar complejidad futura imaginaria al código actual.
 
 ## 5. Ley de errores
 
-Dou clasifica fallos en tres categorías:
+Dou distingue tres fronteras:
 
 ```text
 fallo esperado de Go      → error
@@ -97,23 +97,13 @@ fallo host dentro de JS   → JavaScript exception
 invariante interna rota   → panic
 ```
 
-Ejemplos:
+Los errores esperables se propagan explícitamente.
 
-```text
-archivo inexistente       → error
-TypeScript inválido       → error
-fallo de inicialización   → error
-throw new Error()         → excepción JavaScript propagada como error
-fallo de console.log      → excepción JavaScript
-Unref sin Ref             → panic
-```
+No se ignoran retornos `error` sin una decisión consciente y documentada.
 
-Reglas:
+`panic` no reemplaza el manejo normal de errores. Se reserva para estados que indican un bug de Dou o una invariante imposible en un programa correcto.
 
-- Nunca ignorar un `error` sin una razón explícita.
-- No usar `panic` como control de flujo normal.
-- No agregar un `recover` global que convierta bugs internos en errores ordinarios.
-- Una invariante rota debe fallar de forma visible.
+No se añade un `recover` global para convertir indiscriminadamente bugs internos en errores normales.
 
 ## 6. Ley de concurrencia
 
