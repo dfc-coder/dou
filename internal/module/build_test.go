@@ -127,9 +127,9 @@ func TestBuildAcceptsSingleQuotedSpecifier(t *testing.T) {
 
 func TestBuildRejectsUnsupportedSpecifierForms(t *testing.T) {
 	tests := []struct {
-		name   string
+		name       string
 		importLine string
-		want   string
+		want       string
 	}{
 		{name: "missing extension", importLine: `import { value } from "./value"`, want: ".ts"},
 		{name: "bare", importLine: `import { value } from "some-package"`, want: "relative"},
@@ -152,10 +152,10 @@ func TestBuildRejectsUnsupportedSpecifierForms(t *testing.T) {
 
 func TestBuildRejectsDefaultNamespaceMutableAndReExports(t *testing.T) {
 	tests := []struct {
-		name   string
-		entry  string
-		other  string
-		want   string
+		name  string
+		entry string
+		other string
+		want  string
 	}{
 		{name: "default export", entry: `export default 42`, want: "default exports"},
 		{name: "export let", entry: `export let value = 42`, want: "mutable runtime exports"},
