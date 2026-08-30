@@ -83,9 +83,9 @@ console.log("B")
 
 func TestDouSleepValidatesDuration(t *testing.T) {
 	tests := []struct {
-		name      string
+		name       string
 		expression string
-		wantError string
+		wantError  string
 	}{
 		{name: "string", expression: `"10"`, wantError: "TypeError"},
 		{name: "fraction", expression: `0.5`, wantError: "RangeError"},
