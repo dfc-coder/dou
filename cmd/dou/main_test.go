@@ -27,6 +27,21 @@ func TestRunTypeScriptHelloWorld(t *testing.T) {
 	}
 }
 
+func TestRunDoesNotPromiseSemanticTypeChecking(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "main.ts")
+	writeFile(t, filename, `const age: number = "hello"; console.log(age)`)
+
+	var stdout, stderr bytes.Buffer
+	status := run([]string{"run", filename}, &stdout, &stderr)
+
+	if status != 0 {
+		t.Fatalf("status = %d, stderr = %q", status, stderr.String())
+	}
+	if got := stdout.String(); got != "hello\n" {
+		t.Fatalf("stdout = %q, want %q", got, "hello\n")
+	}
+}
+
 func TestRunDoesNotCreateGeneratedJavaScript(t *testing.T) {
 	dir := t.TempDir()
 	filename := filepath.Join(dir, "main.ts")
