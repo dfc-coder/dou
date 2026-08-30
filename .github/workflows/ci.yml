@@ -24,3 +24,11 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: go build ./cmd/dou
+      - name: Self-contained TypeScript smoke test
+        run: |
+          cat > "$RUNNER_TEMP/main.ts" <<'TS'
+          const name: string = "world"
+          console.log(`hello ${name}`)
+          TS
+          output=$(PATH=/nonexistent ./dou run "$RUNNER_TEMP/main.ts")
+          test "$output" = "hello world"
