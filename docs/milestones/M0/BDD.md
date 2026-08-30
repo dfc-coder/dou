@@ -1,35 +1,35 @@
 # Dou — M0 BDD
 
-**Estado:** Proposed for review  
+**Status:** Implemented, pending merge review  
 **Milestone:** M0  
-**Principio:** One runtime. One way.
+**Principle:** One runtime. One way.
 
-## 1. Objetivo
+## 1. Objective
 
-M0 debe demostrar la primera hipótesis completa de Dou:
+M0 must prove Dou's first complete hypothesis:
 
-> Un archivo TypeScript entra directamente a Dou, se transforma dentro del mismo binario Go y se ejecuta mediante Goja, manteniendo desde el comienzo una única propiedad de ejecución del VM y una frontera correcta para futura concurrencia Go.
+> A TypeScript file enters Dou directly, is lowered inside the same Go binary, and executes through Goja while preserving a single owner for the VM and a correct boundary for future Go concurrency.
 
-El comportamiento visible principal sigue siendo:
+The primary user-visible behavior is:
 
 ```bash
 dou run main.ts
 ```
 
-Para:
+Given:
 
 ```ts
 const name: string = "world"
 console.log(`hello ${name}`)
 ```
 
-Resultado:
+Expected output:
 
 ```text
 hello world
 ```
 
-El flujo real de M0 será:
+The M0 execution path is:
 
 ```text
 main.ts
@@ -44,7 +44,7 @@ Dou frontend
 esbuild Transform (Go API)
    │
    ▼
-JavaScript en memoria
+JavaScript in memory
    │
    ▼
 Dou Runtime / owner loop
@@ -59,7 +59,7 @@ console.log
 stdout
 ```
 
-## 2. Decisiones cerradas para M0
+## 2. Closed M0 decisions
 
 ```text
 Implementation          Go
@@ -73,7 +73,7 @@ Cross-goroutine bridge  Post queue
 Runtime liveness        refs + pending work
 Intermediate JS         memory only
 Host API                console.log
-CLI                     dou run <file>
+CLI                     dou run <file.ts>
 stdout/stderr           io.Writer
 Node/npm/tsc            not required
 Bundling                none
@@ -81,26 +81,26 @@ Module resolution       none
 Public async APIs       none in M0
 ```
 
-## 3. TypeScript en M0
+## 3. TypeScript in M0
 
-M0 es TypeScript-first, pero no realiza semantic type checking completo.
+M0 is TypeScript-first, but it does not perform complete semantic type checking.
 
 ```text
-syntax/lowering diagnostics  SÍ
+syntax/lowering diagnostics  YES
 semantic type checking       NO
 ```
 
-Esto es válido en M0:
+This is therefore allowed in M0:
 
 ```ts
 const age: number = "hello"
 ```
 
-porque esbuild elimina los tipos. Dou no debe afirmar que ejecutó un chequeo equivalente a `tsc --noEmit`.
+because esbuild erases the type annotation. Dou must not claim that it performed a check equivalent to `tsc --noEmit`.
 
 ---
 
-# Feature 1 — Ejecutar TypeScript
+## Feature 1 — Execute TypeScript
 
 ```gherkin
 Feature: Run a TypeScript program
@@ -132,7 +132,7 @@ Scenario: Execute a TypeScript program
 
 ---
 
-# Feature 2 — CLI mínima
+## Feature 2 — Minimal CLI
 
 ```gherkin
 Feature: Run command
@@ -141,7 +141,7 @@ Feature: Run command
   So that the execution model remains obvious
 ```
 
-### Scenario: comando válido
+### Scenario: valid command
 
 ```gherkin
 Scenario: Run an existing TypeScript file
@@ -150,16 +150,16 @@ Scenario: Run an existing TypeScript file
   Then Dou attempts to execute "main.ts"
 ```
 
-### Scenario: comando desconocido
+### Scenario: unknown command
 
 ```gherkin
 Scenario: Reject an unknown command
   When I execute "dou foo main.ts"
   Then the process exits with a non-zero status
-  And stderr explains that "foo" is not a valid command
+  And stderr explains the expected usage
 ```
 
-### Scenario: falta entrypoint
+### Scenario: missing entrypoint
 
 ```gherkin
 Scenario: Reject run without a source file
@@ -168,15 +168,15 @@ Scenario: Reject run without a source file
   And stderr explains the expected usage
 ```
 
-La ayuda mínima puede ser:
+Minimal usage:
 
 ```text
-usage: dou run <file>
+usage: dou run <file.ts>
 ```
 
 ---
 
-# Feature 3 — Entrada TypeScript
+## Feature 3 — TypeScript input
 
 ```gherkin
 Feature: TypeScript source input
@@ -185,7 +185,7 @@ Feature: TypeScript source input
   So that JavaScript generation remains an internal implementation detail
 ```
 
-### Scenario: archivo `.ts`
+### Scenario: `.ts` entrypoint
 
 ```gherkin
 Scenario: Read a TypeScript entry file
@@ -195,7 +195,7 @@ Scenario: Read a TypeScript entry file
   And no precompiled JavaScript file is required
 ```
 
-### Scenario: archivo inexistente
+### Scenario: missing file
 
 ```gherkin
 Scenario: Source file does not exist
@@ -206,28 +206,28 @@ Scenario: Source file does not exist
   And Goja is not invoked
 ```
 
-### Scenario: M0 acepta sólo `.ts`
+### Scenario: M0 accepts only `.ts`
 
 ```gherkin
 Scenario: Reject a non-TypeScript entry file
   Given a file "main.js" exists
   When I execute "dou run main.js"
   Then the process exits with a non-zero status
-  And stderr explains that M0 expects a ".ts" source file
+  And stderr explains that a ".ts" source file is required
 ```
 
 ---
 
-# Feature 4 — Frontend TypeScript
+## Feature 4 — TypeScript lowering
 
 ```gherkin
 Feature: Lower TypeScript to JavaScript
   As the Dou runtime
-  I want to transform TypeScript into executable JavaScript
+  I want to lower TypeScript into executable JavaScript
   So that Goja can execute the program
 ```
 
-### Scenario: eliminar anotaciones
+### Scenario: erase type annotations
 
 ```gherkin
 Scenario: Lower a TypeScript type annotation
@@ -238,7 +238,7 @@ Scenario: Lower a TypeScript type annotation
   And the resulting JavaScript remains executable
 ```
 
-### Scenario: TypeScript básico
+### Scenario: basic TypeScript constructs
 
 ```gherkin
 Scenario: Lower basic TypeScript constructs
@@ -256,7 +256,7 @@ Scenario: Lower basic TypeScript constructs
   And the resulting JavaScript can be executed by Goja
 ```
 
-### Scenario: sintaxis inválida
+### Scenario: invalid syntax
 
 ```gherkin
 Scenario: Reject invalid TypeScript syntax
@@ -266,7 +266,7 @@ Scenario: Reject invalid TypeScript syntax
   And the diagnostic identifies the source file
 ```
 
-### Scenario: M0 no promete type checking
+### Scenario: M0 does not claim semantic type checking
 
 ```gherkin
 Scenario: M0 does not promise semantic type checking
@@ -276,13 +276,13 @@ Scenario: M0 does not promise semantic type checking
     console.log(age)
     """
   When Dou runs the program
-  Then Dou is allowed to execute the program successfully
+  Then Dou may execute the program successfully
   And M0 does not claim that semantic TypeScript type checking occurred
 ```
 
 ---
 
-# Feature 5 — JavaScript permanece interno
+## Feature 5 — JavaScript remains internal
 
 ```gherkin
 Feature: Internal JavaScript representation
@@ -291,7 +291,7 @@ Feature: Internal JavaScript representation
   So that TypeScript remains the programming model
 ```
 
-### Scenario: no crear `main.js`
+### Scenario: no generated `main.js`
 
 ```gherkin
 Scenario: Execute without writing generated JavaScript to disk
@@ -303,7 +303,7 @@ Scenario: Execute without writing generated JavaScript to disk
 
 ---
 
-# Feature 6 — Goja es el único engine
+## Feature 6 — Goja is the only engine
 
 ```gherkin
 Feature: Execute JavaScript using Goja
@@ -311,8 +311,6 @@ Feature: Execute JavaScript using Goja
   I want one JavaScript engine
   So that execution remains simple and predictable
 ```
-
-### Scenario: ejecución directa
 
 ```gherkin
 Scenario: Execute frontend output
@@ -324,9 +322,9 @@ Scenario: Execute frontend output
 
 ---
 
-# Feature 7 — Goja tiene un único owner
+## Feature 7 — Goja has one owner
 
-Goja documenta que una instancia de `goja.Runtime` sólo puede utilizarse por una goroutine a la vez. Dou convierte esa restricción en una regla arquitectónica explícita.
+Goja documents that one `goja.Runtime` instance may only be used by one goroutine at a time. Dou turns that restriction into an explicit architecture rule.
 
 ```gherkin
 Feature: Single-owner Goja execution
@@ -335,7 +333,7 @@ Feature: Single-owner Goja execution
   So that Go concurrency never violates Goja's execution contract
 ```
 
-### Scenario: ejecución inicial en el owner
+### Scenario: entry execution belongs to the owner
 
 ```gherkin
 Scenario: The entry program runs on the runtime owner
@@ -344,7 +342,7 @@ Scenario: The entry program runs on the runtime owner
   Then the same runtime owner performs the Goja execution
 ```
 
-### Scenario: trabajo concurrente no toca Goja
+### Scenario: background work does not touch Goja
 
 ```gherkin
 Scenario: Background work cannot call Goja directly
@@ -354,11 +352,11 @@ Scenario: Background work cannot call Goja directly
   And the background goroutine does not access goja.Runtime or Goja values directly
 ```
 
-Esta es una regla de arquitectura aunque M0 todavía no exponga una API async pública.
+This is an architecture rule even though M0 exposes no public async API yet.
 
 ---
 
-# Feature 8 — Cola de retorno al runtime
+## Feature 8 — Return queue to the runtime
 
 ```gherkin
 Feature: Post work back to the runtime owner
@@ -367,7 +365,7 @@ Feature: Post work back to the runtime owner
   So that Goja remains single-owner while Go can be concurrent
 ```
 
-### Scenario: `Post` desde otra goroutine
+### Scenario: `Post` from another goroutine
 
 ```gherkin
 Scenario: Execute posted work on the owner
@@ -378,7 +376,7 @@ Scenario: Execute posted work on the owner
   And only the owner may interact with Goja during task A
 ```
 
-### Scenario: preservar orden
+### Scenario: preserve same-producer order
 
 ```gherkin
 Scenario: Preserve posted task order
@@ -388,20 +386,20 @@ Scenario: Preserve posted task order
   Then task A executes before task B
 ```
 
-`Post` es una primitive interna. M0 no expone todavía esta API a TypeScript.
+`Post` is an internal primitive. M0 does not expose it to TypeScript.
 
 ---
 
-# Feature 9 — Lifecycle de trabajo asíncrono
+## Feature 9 — Async host-work lifecycle
 
 ```gherkin
 Feature: Keep the runtime alive for outstanding host work
   As the Dou runtime
   I want explicit liveness accounting
-  So that the process does not exit before a concurrent host operation can report its result
+  So that the process does not exit before concurrent host work can report its result
 ```
 
-### Scenario: una referencia mantiene vivo al runtime
+### Scenario: a reference keeps the runtime alive
 
 ```gherkin
 Scenario: Outstanding work keeps the runtime alive
@@ -411,7 +409,7 @@ Scenario: Outstanding work keeps the runtime alive
   Then the runtime remains alive waiting for completion
 ```
 
-### Scenario: terminar cuando no queda trabajo
+### Scenario: exit when idle
 
 ```gherkin
 Scenario: Runtime exits when idle
@@ -421,7 +419,7 @@ Scenario: Runtime exits when idle
   Then the runtime finishes successfully
 ```
 
-### Scenario: encolar antes de liberar la última referencia
+### Scenario: completion is queued before final unref
 
 ```gherkin
 Scenario: Completion is queued before the last reference is released
@@ -431,13 +429,13 @@ Scenario: Completion is queued before the last reference is released
   So that the runtime cannot exit between completion and delivery
 ```
 
-Este orden evita el race que aparece en runtimes con I/O concurrente: liberar primero puede dejar al loop en estado idle antes de que llegue el callback.
+This ordering avoids the race where releasing liveness first could make the loop idle before the completion arrives.
 
 ---
 
-# Feature 10 — Promises respetan el owner
+## Feature 10 — Promises respect the owner
 
-Goja incluye Promises, pero sus `Promise`, `resolve`, `reject` y valores asociados tampoco son goroutine-safe. Dou no resolverá Promises desde goroutines de trabajo.
+Goja provides Promises, but `Promise`, `resolve`, `reject`, and related Goja values are not goroutine-safe. Dou must never settle a Promise directly from a worker goroutine.
 
 ```gherkin
 Feature: Promise settlement through the runtime owner
@@ -446,7 +444,7 @@ Feature: Promise settlement through the runtime owner
   So that asynchronous host APIs can safely integrate with JavaScript
 ```
 
-### Scenario: resolver una Promise desde trabajo Go
+### Scenario: settle a Promise after Go work
 
 ```gherkin
 Scenario: Resolve a Promise on the owner
@@ -458,7 +456,7 @@ Scenario: Resolve a Promise on the owner
   And the background goroutine never calls resolve directly
 ```
 
-### Scenario: ejecutar continuaciones de Promise
+### Scenario: Promise continuation runs
 
 ```gherkin
 Scenario: Promise continuations run after owner-side settlement
@@ -468,11 +466,11 @@ Scenario: Promise continuations run after owner-side settlement
   Then the JavaScript continuation executes according to Goja Promise semantics
 ```
 
-Dou no implementa una segunda microtask queue en M0. Goja conserva la responsabilidad de sus Promise jobs.
+Dou does not implement a second microtask queue. Goja remains responsible for Promise job semantics.
 
 ---
 
-# Feature 11 — `console.log`
+## Feature 11 — `console.log`
 
 ```gherkin
 Feature: Console output
@@ -481,7 +479,7 @@ Feature: Console output
   So that my program can write basic output
 ```
 
-### Scenario: string
+### Scenario: log a string
 
 ```gherkin
 Scenario: Log a string
@@ -490,7 +488,7 @@ Scenario: Log a string
   Then stdout is "hello\n"
 ```
 
-### Scenario: múltiples primitivos
+### Scenario: log multiple primitive values
 
 ```gherkin
 Scenario: Log multiple primitive values
@@ -499,11 +497,22 @@ Scenario: Log multiple primitive values
   Then stdout is "answer 42 true\n"
 ```
 
-M0 no replica `util.inspect`, DevTools formatting ni placeholders complejos.
+M0 does not reproduce Node `util.inspect`, browser DevTools formatting, or placeholder semantics.
+
+### Scenario: stdout write failure becomes a JavaScript exception
+
+```gherkin
+Scenario: JavaScript can catch a console write failure
+  Given the runtime stdout writer returns an error
+  And JavaScript calls `console.log("hello")` inside a try/catch
+  When Dou executes the program
+  Then the write failure is exposed as a JavaScript exception
+  And the JavaScript catch block can handle it
+```
 
 ---
 
-# Feature 12 — stdout y stderr
+## Feature 12 — stdout and stderr boundaries
 
 ```gherkin
 Feature: Runtime output boundaries
@@ -512,7 +521,7 @@ Feature: Runtime output boundaries
   So that execution remains testable
 ```
 
-### Scenario: stdout inyectable
+### Scenario: injectable stdout
 
 ```gherkin
 Scenario: Capture stdout
@@ -522,7 +531,7 @@ Scenario: Capture stdout
   Then the custom writer receives "hello\n"
 ```
 
-### Scenario: errores no imprimen desde capas internas
+### Scenario: internal layers do not own stderr
 
 ```gherkin
 Scenario: CLI owns stderr
@@ -534,9 +543,9 @@ Scenario: CLI owns stderr
 
 ---
 
-# Feature 13 — Errores
+## Feature 13 — Errors
 
-### Scenario: error de frontend
+### Scenario: frontend failure
 
 ```gherkin
 Scenario: Stop before Goja when lowering fails
@@ -547,7 +556,7 @@ Scenario: Stop before Goja when lowering fails
   And Goja does not execute the program
 ```
 
-### Scenario: excepción no capturada
+### Scenario: uncaught JavaScript exception
 
 ```gherkin
 Scenario: Report an uncaught exception
@@ -558,7 +567,7 @@ Scenario: Report an uncaught exception
   And stderr identifies "main.ts"
 ```
 
-### Scenario: no convertir excepción de usuario en panic Go
+### Scenario: user errors are not normal Go panics
 
 ```gherkin
 Scenario: User runtime error is not a normal Go panic
@@ -570,7 +579,7 @@ Scenario: User runtime error is not a normal Go panic
 
 ---
 
-# Feature 14 — Sin toolchain JavaScript externo
+## Feature 14 — No external JavaScript toolchain at runtime
 
 ```gherkin
 Feature: Self-contained TypeScript execution
@@ -592,13 +601,13 @@ Scenario: Run without external JavaScript tools
 
 ---
 
-# Feature 15 — Build Pure Go
+## Feature 15 — Pure Go build
 
 ```gherkin
 Scenario: Build the runtime
   Given a clean repository checkout
   And Go is installed
-  When I execute "go build ./cmd/dou"
+  When I execute "CGO_ENABLED=0 go build ./cmd/dou"
   Then the build succeeds
 ```
 
@@ -611,31 +620,43 @@ Scenario: Test the repository
 
 ---
 
-# 16. Lo que M0 SÍ construye
+## 16. What M0 DOES build
 
 ```text
 CLI
   dou run <file.ts>
 
 Frontend
-  .ts → JS en memoria con esbuild Transform
+  .ts → JavaScript in memory with esbuild Transform
 
 Runtime
-  un goja.Runtime
-  un owner de ejecución
-  una cola Post
-  accounting Ref/Unref
+  one goja.Runtime
+  one execution owner
+  a thread-safe Post queue
+  minimal Ref/Unref liveness accounting
+  serial execution of Goja tasks
+
+Host surface
   console.log
-  propagación explícita de errores
+
+Process boundaries
+  injectable stdout/stderr
+  exit status
+  diagnostics
 
 Validation
-  tests unitarios
-  Promise integration test
+  frontend tests
+  runtime tests
+  owner/Post/liveness tests
+  real Promise settlement test
+  CLI/end-to-end tests
   race detector
   Pure Go build
 ```
 
-# 17. Lo que M0 NO construye
+The owner loop belongs to M0 even though no public filesystem, HTTP, timer, or network API exists yet. Its purpose is to establish Goja ownership and the only safe re-entry point from concurrent Go work.
+
+## 17. What M0 does NOT build
 
 ```text
 module system
@@ -656,77 +677,78 @@ frontend registry
 semantic TypeScript type checker
 ```
 
-La ausencia de estas piezas es deliberada.
+These omissions are deliberate.
 
 ---
 
-# 18. ¿Cómo lo harían los creadores de Go?
+## 18. How would the creators of Go do it?
 
-### Principios aplicables
+### Applicable principles
 
-- resolver primero el problema concreto con una ruta pequeña y explícita;
-- composición directa antes que frameworks o capas preventivas;
-- errores esperables como `error`;
-- `panic` sólo para invariantes internas rotas;
-- ownership y lifecycle comprensibles cuando existe concurrencia;
-- dependencias visibles y justificadas;
-- una única forma nativa de ejecutar el programa.
+- Solve the concrete problem first with a small, explicit path.
+- Prefer composition over frameworks and preventive layers.
+- Represent expected failures as `error`.
+- Reserve `panic` for broken internal invariants.
+- Make ownership and lifecycle understandable when concurrency exists.
+- Keep dependencies visible and justified.
+- Provide one native way to execute the program.
 
-### Aplicación a este comportamiento
+### Application to this behavior
 
-M0 usa un único frontend de lowering, un único runtime, un único Goja y un único owner. La CLI sólo orquesta. El trabajo concurrente futuro tiene una única vuelta al VM mediante `Post`, y `Ref`/`Unref` representan exclusivamente liveness.
+M0 uses one lowering frontend, one runtime, one Goja instance, and one owner. The CLI only orchestrates. Future concurrent work has one return path to the VM through `Post`, while `Ref`/`Unref` represent liveness only.
 
-Los fallos de entrada, transformación, inicialización y ejecución se propagan como errores. Un fallo de host ocurrido dentro de JavaScript se expresa en la frontera JavaScript; una invariante interna imposible, como `Unref` sin `Ref`, sigue siendo un bug de Dou.
+Input, transformation, initialization, and runtime failures propagate explicitly. A host failure that occurs inside JavaScript crosses the JavaScript exception boundary; an impossible internal state such as `Unref` without a matching `Ref` remains a Dou bug.
 
-### Complejidad que evitamos
+### Complexity we avoid
 
-M0 evita deliberadamente engines intercambiables, factories, registries, schedulers separados, bundling, módulos, compatibilidad Node y una segunda microtask queue.
+M0 deliberately avoids interchangeable engines, factories, registries, a separate scheduler package, bundling, modules, Node compatibility, and a second microtask queue.
 
-No se agrega una abstracción para el futuro frontend TypeScript-Go: cuando exista una API pública embebible y una necesidad real de sustituir esbuild, la arquitectura se revisará con evidencia concreta.
+No frontend abstraction is added for a future TypeScript-Go replacement. When a stable embeddable API exists and replacement becomes a real task, the design will be reevaluated with concrete evidence.
 
-### Desviaciones
+### Deviations
 
-Ninguna.
+None.
 
 ---
 
-# 19. Definition of Done
+## 19. Definition of Done
 
-M0 está terminado cuando:
+M0 is complete when:
 
 ```text
-[ ] `dou run main.ts` ejecuta TypeScript
-[ ] el frontend usa esbuild Transform Go API
-[ ] no se usa esbuild Build
-[ ] el JavaScript generado permanece en memoria
-[ ] no se realiza una promesa falsa de semantic type checking
-[ ] Goja es el único engine
-[ ] existe exactamente un owner lógico por goja.Runtime
-[ ] ningún worker toca Goja directamente
-[ ] Post es seguro desde otras goroutines
-[ ] las tareas posted se ejecutan serialmente
-[ ] Ref mantiene vivo el runtime mientras existe trabajo futuro
-[ ] el runtime termina con refs=0 y pending=0
-[ ] completion se encola antes del último Unref
-[ ] Promise settlement desde host work ocurre en el owner
-[ ] una Promise real ejecuta su continuación JavaScript
-[ ] Dou no implementa una segunda microtask queue
-[ ] console.log escribe mediante io.Writer
-[ ] un fallo de stdout no se ignora
-[ ] la CLI posee stderr
-[ ] errores de usuario no se convierten en panic Go normal
-[ ] fallos esperables se propagan como error
-[ ] panic queda reservado para invariantes internas rotas
-[ ] `go test ./...` pasa
-[ ] `go test -race ./...` pasa
-[ ] `CGO_ENABLED=0 go build ./cmd/dou` pasa
-[ ] el binario corre sin Node/npm/tsc/esbuild executable en PATH
-[ ] no existe engine abstraction
-[ ] no existe frontend registry
-[ ] no existe bundling
-[ ] no existe module system
-[ ] no existe API async pública
-[ ] el diseño cumple `docs/DESIGN-LAW.md`
+[ ] `dou run main.ts` executes TypeScript
+[ ] the frontend uses esbuild Transform Go API
+[ ] esbuild Build is not used
+[ ] generated JavaScript remains in memory
+[ ] M0 does not claim semantic type checking
+[ ] Goja is the only engine
+[ ] exactly one logical owner exists per goja.Runtime
+[ ] no worker goroutine touches Goja directly
+[ ] Post is safe from other goroutines
+[ ] posted tasks execute serially
+[ ] Ref keeps the runtime alive while future work exists
+[ ] the runtime exits with refs=0 and pending=0
+[ ] completion is queued before the final Unref
+[ ] Promise settlement from host work occurs on the owner
+[ ] a real Promise executes its JavaScript continuation
+[ ] Dou does not implement a second microtask queue
+[ ] console.log writes through io.Writer
+[ ] stdout write failures are not ignored
+[ ] JavaScript can catch host write failures
+[ ] the CLI owns stderr
+[ ] user errors do not become normal Go panics
+[ ] expected failures propagate as error
+[ ] panic is reserved for broken internal invariants
+[ ] `go test ./...` passes
+[ ] `go test -race ./...` passes
+[ ] `CGO_ENABLED=0 go build ./cmd/dou` passes
+[ ] the binary runs without Node/npm/tsc/esbuild executable on PATH
+[ ] no engine abstraction exists
+[ ] no frontend registry exists
+[ ] no bundling exists
+[ ] no module system exists
+[ ] no public async API exists
+[ ] the design complies with `docs/DESIGN-LAW.md`
 ```
 
-M0 no intenta demostrar más que eso.
+M0 intentionally proves no more than this.
