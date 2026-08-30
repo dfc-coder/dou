@@ -11,6 +11,18 @@ It explores one question:
 
 Dou favors simplicity, explicitness, composition, small APIs, and one obvious native path.
 
+## Canonical design law
+
+[`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) is normative for Dou.
+
+Every BDD, SDD, ADR, API and architectural change must be evaluated against the question:
+
+> **¿Cómo lo harían los creadores de Go?**
+
+The question is a design filter, not an attribution. Dou distinguishes documented Go principles from our own engineering inferences, and any deliberate deviation must be justified explicitly.
+
+A design that does not apply the Design Law is not complete.
+
 ## Status
 
 M0 implements the first complete vertical slice:
@@ -157,6 +169,7 @@ go build ./cmd/dou
 
 ## Design documents
 
+- [`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) — canonical design law; normative for all future design work.
 - [`docs/BDD-M0.md`](docs/BDD-M0.md) — executable behavior and acceptance criteria.
 - [`docs/SDD-M0.md`](docs/SDD-M0.md) — technical design and architectural decisions.
 
