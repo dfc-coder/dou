@@ -1,6 +1,6 @@
 # Dou — M2 Software Design Document
 
-**Status:** Proposed for review  
+**Status:** Reviewed and accepted  
 **Milestone:** M2  
 **Objective:** First public async capability and lifecycle expansion  
 **Behavioral contract:** [`BDD.md`](BDD.md) — Reviewed and accepted  
@@ -9,43 +9,41 @@
 
 ## 1. Objective
 
-Implement the accepted M2 behavior with the smallest extension of the existing runtime:
+M2 exposes the first real asynchronous host capability to TypeScript without creating a second async runtime:
 
 ```ts
 await dou.sleep(milliseconds)
 ```
 
-M2 must prove a complete public asynchronous host path while preserving the M0/M1 architecture:
+The complete path is:
 
 ```text
 TypeScript
    ↓
 dou.sleep(positive integer milliseconds)
    ↓
-Goja Promise created on owner
+Goja Promise created on the owner
    ↓
 Ref
    ↓
-Go timer waits outside Goja
+Go time.Timer waits outside Goja
    ↓
 Post
    ↓
-Promise resolves on owner
+Promise resolves on the owner
    ↓
 Goja runs Promise continuation
    ↓
 Unref
 ```
 
-M2 does not create a new async runtime. It exposes one public operation through the owner loop that already exists.
+M2 extends the M0 owner/liveness model and composes with M1 modules. It does not replace either.
 
 ---
 
 ## 2. Existing foundation
 
-M2 starts from the merged M1 runtime.
-
-The current `Runtime` directly owns:
+Before M2, `Runtime` already owns:
 
 ```text
 *goja.Runtime
@@ -53,85 +51,41 @@ The current `Runtime` directly owns:
 stdout io.Writer
 ```
 
-The existing event loop already owns:
+The event loop already provides:
 
 ```text
-cross-goroutine Post queue
-wake channel
-owner-only Ref / Unref count
-single Goja execution path
+Post       cross-goroutine queue to the owner
+Ref        owner-side liveness acquisition
+Unref      owner-side liveness release
+wake       notification for posted work
+one owner  all Goja access is serialized
 ```
 
-The current `Run` path is:
+M1 already guarantees that the complete module graph is built, validated, linked, and compiled before module execution begins.
 
-```text
-module.Program
-   ↓
-compile every module wrapper
-   ↓
-eventLoop.run(entry)
-   ↓
-execute modules dependency-first
-   ↓
-process posted owner tasks
-   ↓
-exit when refs == 0 and pending == 0
-```
-
-M2 extends this path. It does not replace it.
+M2 reuses all of this directly.
 
 ---
 
-## 3. Architectural shape
+## 3. File-level design
 
-The M2 runtime becomes:
-
-```text
-runtime.New(stdout)
-   ├─ create Goja VM
-   ├─ create existing event loop
-   ├─ install Promise rejection tracker
-   ├─ install console
-   └─ install dou
-        └─ sleep
-
-runtime.Run(program)
-   ├─ compile all module wrappers first
-   ├─ create one runState
-   ├─ enter existing owner loop
-   │    ├─ execute modules
-   │    ├─ dou.sleep may start host timers
-   │    └─ posted completions resolve Promises
-   ├─ on success: wait for already-completed workers to quiesce
-   └─ on fatal failure:
-        ├─ close run cancellation signal
-        ├─ wait for M2 workers to stop
-        ├─ discard failed-run pending work/liveness
-        └─ return original failure
-```
-
-There is still one runtime owner and one event loop.
-
----
-
-## 4. File-level change
-
-M2 adds one implementation file:
-
-```text
-internal/runtime/sleep.go
-```
-
-Existing files change only where lifecycle integration is required:
+Production changes are limited to:
 
 ```text
 internal/runtime/runtime.go
 internal/runtime/loop.go
-internal/runtime/runtime_test.go
-cmd/dou/main_test.go
+internal/runtime/sleep.go
 ```
 
-No new architectural package is introduced.
+Tests and CI extend:
+
+```text
+internal/runtime/*_test.go
+cmd/dou/*_test.go
+.github/workflows/ci.yml
+```
+
+No new architectural package exists.
 
 There is no:
 
@@ -140,43 +94,50 @@ internal/timer
 internal/async
 internal/scheduler
 internal/hostapi
+TimerManager
+Timer interface
+provider registry
 ```
 
-One capability does not justify a framework or package boundary.
+One host operation does not justify a framework.
 
 ---
 
-## 5. Public host namespace
+## 4. Native host namespace
 
-`Runtime.New` installs one object named `dou` on the Goja global object, using the same direct host-binding style already used for `console`.
+`Runtime.New` installs one global host object directly:
+
+```text
+dou
+ └─ sleep
+```
 
 Conceptually:
 
 ```go
-dou := r.vm.NewObject()
+dou := vm.NewObject()
 dou.Set("sleep", r.sleep)
-r.vm.Set("dou", dou)
+vm.Set("dou", dou)
 ```
 
-The exact implementation must check every returned `error` from Goja object installation.
+Installation errors are ordinary Go errors.
 
-The namespace is not a module and does not participate in M1 resolution.
+`dou` is not a package and does not participate in M1 module resolution. Every module executed by the same runtime sees the same host object.
 
-Therefore this works identically in every module:
+M2 deliberately does not introduce:
 
-```ts
-await dou.sleep(10)
+```text
+global sleep()
+dou.time
+dou:time
+native runtime modules
 ```
-
-No import is required.
-
-M2 does not freeze the `dou` object, add descriptors, or create namespace infrastructure not required by the BDD.
 
 ---
 
-## 6. Run-scoped lifecycle state
+## 5. Run-scoped lifecycle
 
-M2 needs one small amount of state that exists only while `Runtime.Run` is active.
+M2 adds only the state required to stop outstanding sleep workers when a run fails:
 
 ```go
 type runState struct {
@@ -185,7 +146,7 @@ type runState struct {
 }
 ```
 
-`Runtime` gains one owner-controlled pointer:
+`Runtime` owns one active pointer:
 
 ```go
 run *runState
@@ -197,106 +158,111 @@ Rules:
 Runtime.Run creates runState
 Runtime.Run owns closing done
 sleep reads r.run only on the Goja owner
-worker goroutines receive the runState explicitly
+workers receive the runState explicitly
 workers only use done and workers
-workers never read or write Goja state
-r.run becomes nil after Run finishes
+r.run is nil outside an active Run
 ```
 
-No mutex is required for `r.run` because it is owner-side state. `sync.WaitGroup` is used exactly for its standard purpose: the owner starts workers and later waits for them to finish during run teardown.
-
-There is no registry of sleeps or timer IDs.
+No timer registry, timer ID, or per-sleep object is retained by the runtime.
 
 ---
 
-## 7. Duration conversion
+## 6. Duration contract
 
-The host binding accepts one JavaScript Number argument.
-
-Validation is explicit and performed before creating host work.
-
-Conceptual result:
+The public parameter is a primitive JavaScript Number representing milliseconds.
 
 ```text
-not a JS Number
-    → TypeError
+primitive finite integer > 0
+    → asynchronous host sleep
 
-NaN / ±Infinity
-    → RangeError
+primitive finite integer <= 0
+    → already-fulfilled Promise<void>
+    → no timer
+    → no Ref
+    → no worker
 
 fractional Number
-    → RangeError
+NaN
+±Infinity
+positive value beyond host representation
+    → synchronous RangeError
 
-integer <= 0
-    → immediate fulfilled Promise
-
-positive integer > max representable milliseconds
-    → RangeError
-
-representable positive integer
-    → time.Duration(ms) * time.Millisecond
+non-Number
+Number object wrapper
+missing argument
+    → synchronous TypeError
 ```
 
-The maximum positive millisecond value is derived before multiplication:
+A positive value is accepted only when multiplication by `time.Millisecond` cannot overflow Go's `time.Duration`.
+
+The boundary is checked before conversion:
 
 ```go
-maxSleepMilliseconds = int64(math.MaxInt64) / int64(time.Millisecond)
+maxSleepMilliseconds = math.MaxInt64 / int64(time.Millisecond)
 ```
 
-The implementation must compare the JavaScript numeric value against that boundary before converting to `time.Duration`, so overflow cannot occur.
-
-Negative values are not converted to `time.Duration`; they take the immediate path.
-
-M2 does not use string durations, a duration object, fractional rounding, or a unit enum.
+M2 does not introduce duration strings, unit enums, duration objects, or fractional rounding rules.
 
 ---
 
-## 8. JavaScript argument errors
+## 7. JavaScript caller errors
 
-Invalid input is a JavaScript caller error, not a Go host error returned to the CLI.
+Invalid `dou.sleep` arguments are JavaScript caller failures.
 
-The binding throws synchronously:
+They are thrown synchronously as standard ECMAScript errors:
 
 ```text
-wrong JavaScript type     → TypeError
-invalid numeric range     → RangeError
+wrong JS type       → TypeError
+invalid numeric form→ RangeError
 ```
 
-`TypeError` uses Goja's native error construction.
+No invalid call may:
 
-`RangeError` uses the runtime's built-in ECMAScript `RangeError` constructor directly. M2 does not add an error dependency merely to construct one standard JavaScript error type.
+```text
+create host work
+Ref the runtime
+start a goroutine
+start a timer
+Post completion
+```
 
-If the built-in `RangeError` constructor cannot be used on a normal initialized Goja runtime, that is a broken internal invariant.
+This preserves the runtime error law:
 
-No invalid argument reaches `Ref`, starts a timer, or creates a worker.
+```text
+expected Go failure       → error
+host/API failure in JS    → JavaScript exception
+broken internal invariant → panic
+```
 
 ---
 
-## 9. Promise creation
+## 8. Promise creation
 
-Every valid `dou.sleep` call returns a Goja Promise created on the owner:
+Every valid call creates its Promise on the Goja owner:
 
 ```go
 promise, resolve, _ := vm.NewPromise()
 ```
 
-The reject function is not needed because sleep has no asynchronous failure mode after its duration has been accepted.
+The pinned Goja API explicitly states that Promise resolving functions are not goroutine-safe and must return through an event loop.
 
-The current pinned Goja API explicitly requires Promise resolving functions to be called on the event loop rather than concurrently with the VM. Dou satisfies that requirement with its existing owner and `Post` path.
+Dou therefore never calls `resolve` from the sleep worker.
 
-No Promise resolver is invoked from a worker goroutine.
+Goja remains responsible for Promise jobs and continuation semantics. Dou does not implement a microtask queue.
 
 ---
 
-## 10. Non-positive duration path
+## 9. Non-positive path
 
-For an integer duration `<= 0`, M2 performs no host wait:
+For an integer duration `<= 0`:
 
 ```text
-create Promise on owner
-      ↓
-fulfill with undefined on owner
-      ↓
+owner
+  ↓
+create Promise
+  ↓
+resolve(undefined)
+  ↓
 return Promise
 ```
 
@@ -304,129 +270,93 @@ There is no:
 
 ```text
 Ref
-worker goroutine
+worker
 time.Timer
 Post
 ```
 
-This matches the accepted BDD and the simple boundary of Go's `time.Sleep`: non-positive duration requires no waiting work.
+Although the Promise is already fulfilled, `.then()` and `await` continuation behavior remains ordinary Goja Promise behavior.
 
-Calling `resolve(undefined)` may return only Goja's documented uncatchable execution errors. Such errors must never be ignored. The owner-side binding propagates them through the active Goja execution rather than converting them to an ordinary Dou validation error.
+For example:
 
-Promise callbacks still run according to Goja's Promise semantics. Dou does not manually invoke `.then` handlers.
+```ts
+console.log("A")
+dou.sleep(0).then(() => console.log("C"))
+console.log("B")
+```
+
+produces:
+
+```text
+A
+B
+C
+```
 
 ---
 
-## 11. Positive duration path
+## 10. Positive path
 
 For a representable positive integer duration:
 
 ```text
 owner
-  │
   ├─ create Promise + resolver
-  ├─ Ref()
+  ├─ Ref
   ├─ workers.Add(1)
   └─ start one goroutine
           │
-          ├─ create time.NewTimer(duration)
-          ├─ wait for timer.C OR runState.done
+          ├─ time.NewTimer(duration)
+          ├─ select timer.C OR runState.done
           │
           ├─ timer wins
-          │     └─ Post(owner completion)
+          │     └─ Post completion
           │
           └─ run cancellation wins
-                └─ return without touching Goja
+                └─ return without Goja access
 ```
 
-The owner completion is conceptually:
+The posted completion executes on the owner:
 
-```go
-func(*goja.Runtime) error {
-    defer r.Unref()
-    if err := resolve(goja.Undefined()); err != nil {
-        return err
-    }
-    return r.loop.unhandledPromiseError()
-}
+```text
+resolve(undefined)
+      ↓
+Unref
 ```
 
-The worker's `WaitGroup.Done` runs regardless of which wait branch wins.
-
-The worker may carry an opaque completion closure that captures the resolver, but it never invokes or inspects the resolver. The resolver executes only after the closure has been posted back to the owner.
+The worker may carry an opaque Go closure containing the resolver, but it never invokes or inspects that resolver.
 
 ---
 
-## 12. Why `time.NewTimer`, not `time.Sleep`
+## 11. Why `time.NewTimer` instead of `time.Sleep`
 
-The public behavior follows the simple semantics of `time.Sleep`, but the implementation uses `time.NewTimer` for positive waits.
-
-Reason:
+The public semantic boundary follows Go's `time.Sleep`:
 
 ```text
-healthy run
-    → wait until duration
-
-fatal run
-    → stop waiting immediately
+positive duration → wait
+non-positive      → no wait
 ```
 
-A goroutine blocked in `time.Sleep` cannot be asked to stop early. The accepted BDD requires a fatal JavaScript error not to wait for unrelated sleeps.
-
-`time.NewTimer` plus a `select` on one shared run cancellation channel solves that requirement directly with the standard library:
+The implementation uses `time.NewTimer` because M2 also requires a failed run to stop waiting immediately.
 
 ```go
 select {
 case <-timer.C:
     // normal completion
 case <-state.done:
-    // run ended
+    // failed run ended
 }
 ```
 
-This avoids a timer registry, timer IDs, a scheduler, or public cancellation API.
+A goroutine blocked in `time.Sleep` cannot be cancelled early.
 
-This is an implementation deviation from literally calling `time.Sleep`, not a deviation from the Go-aligned design principle. The public semantic boundary remains the same.
-
----
-
-## 13. Fatal run teardown
-
-The existing event loop already returns the first execution/task error immediately instead of waiting for `refs` to reach zero.
-
-M2 must additionally ensure positive sleep workers from that failed run do not outlive the run and later enqueue stale Promise completions.
-
-`Runtime.Run` therefore performs run-scoped teardown after `eventLoop.run` returns an error:
-
-```text
-close(runState.done)
-        ↓
-all M2 timer workers wake or finish
-        ↓
-runState.workers.Wait()
-        ↓
-eventLoop discards pending tasks from failed run
-        ↓
-eventLoop abandons failed-run liveness refs
-        ↓
-return original error
-```
-
-The loop reset happens only after M2 workers have quiesced, so no M2 worker can race in a later completion after cleanup.
-
-Resetting outstanding liveness on a fatal run is not an alternative to balanced `Ref`/`Unref` during normal execution. Normal execution retains the existing invariant:
-
-```text
-Unref without Ref → panic
-```
-
-A fatal run is abandoning its outstanding work by definition.
+`time.Timer` plus one run-scoped closed channel is the smallest standard-library mechanism that satisfies both requirements.
 
 ---
 
-## 14. Healthy run completion
+## 12. Healthy liveness
 
-Healthy behavior remains governed by the existing event loop:
+The existing event-loop rule remains authoritative:
 
 ```text
 refs == 0
@@ -435,9 +365,7 @@ AND pending queue empty
 Run may finish
 ```
 
-Each positive sleep obtains exactly one `Ref` before its worker starts and releases exactly one `Unref` inside the posted owner completion.
-
-For multiple sleeps:
+Each positive sleep owns exactly one liveness reference:
 
 ```text
 sleep A → Ref
@@ -447,173 +375,148 @@ sleep C → Ref
 A completion → Unref
 B completion → Unref
 C completion → Unref
-
-refs reaches zero only after all delivered completions
 ```
 
-The existing integer reference count is sufficient. No collection of active timers is required for healthy liveness.
+An ignored Promise does not cancel accepted host work. The positive sleep itself owns its lifetime.
 
-Before returning successfully, `Runtime.Run` waits for `runState.workers` to reach zero. Under healthy operation this is only a quiescence check: `refs == 0` already proves every accepted positive sleep posted and delivered its completion.
+Multiple sleeps may therefore be outstanding concurrently without any timer registry.
 
 ---
 
-## 15. Independent completion order
+## 13. Fatal run teardown
 
-Each positive sleep uses an independent standard-library timer and posts through the existing queue.
+The first fatal execution/task error wins.
 
-Dou does not sort completions by requested deadline and does not add a tie-breaker.
-
-Therefore:
+If a run fails while positive sleeps are outstanding:
 
 ```text
-different clearly separated deadlines
-    → ordinary timer behavior determines completion
-
-equal / near-equal deadlines
-    → both complete
-    → relative public order unspecified
+close(runState.done)
+        ↓
+sleep workers stop or finish
+        ↓
+workers.Wait()
+        ↓
+discard failed-run pending owner tasks
+        ↓
+abandon failed-run refs
+        ↓
+clear failed-run rejection state/wake signal
+        ↓
+return original error
 ```
 
-This avoids inventing scheduling semantics the runtime does not need.
+Cleanup happens only after M2 workers have quiesced, preventing a worker from posting stale sleep completion into a later `Run` on the same Runtime.
+
+Normal successful execution still requires balanced `Ref`/`Unref`; `Unref` without `Ref` remains an invariant panic.
 
 ---
 
-## 16. Promise rejection tracking
+## 14. Independent completion order
 
-M2 makes Promise-based host APIs public, so the accepted BDD requires an uncaught failure in an async continuation to remain a fatal JavaScript run failure.
+Each positive sleep uses its own standard-library timer and the existing `Post` queue.
 
-Goja provides `Runtime.SetPromiseRejectionTracker` specifically for host handling of rejected Promises without handlers.
+Dou does not sort timer completions and does not invent a tie-breaker.
 
-M2 uses that API directly.
-
-The event loop stores unhandled rejections in owner-observed rejection order:
-
-```go
-unhandled []*goja.Promise
+```text
+all accepted sleeps complete
+relative order for equal/near-equal deadlines is unspecified
 ```
 
-Tracker behavior:
+This avoids unnecessary scheduler semantics.
+
+---
+
+## 15. Unhandled Promise rejection
+
+M2 makes Promise-based host behavior public, so asynchronous continuation failures must not disappear silently.
+
+Dou uses Goja's native:
+
+```go
+Runtime.SetPromiseRejectionTracker
+```
+
+The owner loop keeps unhandled Promises in owner-observed order.
 
 ```text
 PromiseRejectionReject
-    → append promise if currently unhandled
+    → add if not already tracked
 
 PromiseRejectionHandle
-    → remove that promise if present
+    → remove if tracked
 ```
 
-A slice is used instead of a map because:
+After the entry owner task and after every posted owner task, the event loop checks whether an unhandled rejection remains.
+
+If one remains:
 
 ```text
-order is visible
-data set is expected to be small
-removal is simple
-first fatal rejection is deterministic
+first unhandled rejection
+      ↓
+ordinary Go error containing rejection reason
+      ↓
+normal fatal run teardown
 ```
 
-No locking is needed; Goja invokes the tracker on the VM owner.
+A rejection that has a handler is not reported as fatal.
+
+No separate Promise scheduler is introduced.
 
 ---
 
-## 17. Promise failure checkpoint
+## 16. Concurrency ownership
 
-The event loop checks for an unhandled rejection after each owner task boundary:
+M2 has exactly two execution domains.
+
+### Goja owner
+
+Owns:
 
 ```text
-run entry task
-    ↓
-check unhandled Promise rejection
-
-posted task
-    ↓
-check unhandled Promise rejection
+goja.Runtime
+goja.Value
+Promise creation
+Promise settlement
+JavaScript execution
+Ref / Unref
+Promise rejection tracking
 ```
 
-This check happens after Goja has processed Promise jobs caused by the completed owner operation.
+### Sleep worker
 
-If a rejected Promise gained a handler during that same owner execution, the tracker removes it before the checkpoint.
-
-If an unhandled rejection remains, the loop returns a normal Go `error` containing the rejection reason. That error triggers the same fatal run teardown as another JavaScript execution error.
-
-Dou does not build its own Promise queue or rejection scheduler.
-
----
-
-## 18. Error and invariant boundary
-
-M2 preserves the Design Law:
+Owns:
 
 ```text
-expected host/runtime failure → error
-JavaScript caller failure     → JavaScript exception
-broken internal invariant     → panic
+time.Timer
+read-only run cancellation channel
+WaitGroup completion
+calling Runtime.Post
 ```
 
-Examples:
+The worker must never:
 
 ```text
-module compile failure                      → error
-uncaught JavaScript exception               → error
-unhandled Promise rejection                 → error
-Goja resolver uncatchable failure in task   → error
-invalid dou.sleep argument                  → JS TypeError / RangeError
-failed installation of dou                  → error
-Unref without Ref                           → panic
-positive sleep invoked with no active run   → panic
-missing built-in RangeError constructor      → panic
-```
-
-There is no global `recover`.
-
----
-
-## 19. Concurrency ownership
-
-M2 has exactly two execution domains:
-
-```text
-Goja owner
-    owns:
-      goja.Runtime
-      goja.Value
-      Promise creation
-      Promise resolve
-      JavaScript execution
-      Ref / Unref
-      rejection tracking
-
-sleep worker
-    owns:
-      time.Timer
-      read-only run cancellation channel
-      WaitGroup completion
-      calling Runtime.Post
-```
-
-The sleep worker MUST NOT:
-
-```text
-call resolve
-call reject
+call resolve/reject
 access goja.Runtime
-convert Go values with vm.ToValue
-read Promise state
+access goja.Value
+convert values through the VM
 execute JavaScript
-call Ref or Unref
+call Ref
+call Unref
 ```
 
-`Post` remains the only cross-goroutine bridge back to the owner.
+`Post` is still the only worker-to-owner bridge.
 
 ---
 
-## 20. M1 module integration
+## 17. M1 integration
 
-M2 does not modify `internal/module`.
+`internal/module` is unchanged.
 
-The complete module graph is still:
+The M1 order remains:
 
 ```text
-read
+read reachable graph
 transform
 parse
 validate
@@ -625,27 +528,23 @@ compile all wrappers
 execute
 ```
 
-No JavaScript or `dou.sleep` call can execute before M1 graph/build validation succeeds.
+No `dou.sleep` call can execute before graph/build validation succeeds.
 
-`dou` is a global host object on the one runtime, so every module sees the same capability without altering module dependencies or identity.
-
-No native module syntax is introduced.
+`dou` is a host global, so imported modules use the same capability without adding a second resolution model.
 
 ---
 
-## 21. Top-level await
+## 18. Top-level await
 
-M2 does not change module evaluation.
+M2 does not alter module evaluation.
 
-This remains rejected:
+This remains unsupported:
 
 ```ts
 await dou.sleep(1)
 ```
 
-at module top level.
-
-Users write:
+Users compose async behavior through functions and Promises:
 
 ```ts
 async function main() {
@@ -655,71 +554,38 @@ async function main() {
 main()
 ```
 
-Adding top-level await would require module evaluation semantics beyond the accepted M2 objective and remains outside this milestone.
+Top-level await remains outside M2.
 
 ---
 
-## 22. Testing strategy
-
-### `internal/runtime`
-
-Tests must verify:
+## 19. Error and invariant boundary
 
 ```text
-dou is installed
-sleep returns a Promise
-positive sleep resolves with undefined
-positive sleep keeps runtime alive
-ignored positive sleep keeps runtime alive
-zero sleep starts no host worker/ref
-negative sleep starts no host worker/ref
-non-number throws TypeError
-fraction throws RangeError
-NaN throws RangeError
-Infinity throws RangeError
-positive overflow throws RangeError
-multiple sleeps all complete
-each positive sleep owns one liveness reference
-resolver executes only through owner Post
-fatal entry error cancels outstanding sleeps quickly
-failed run leaves no stale M2 completion for a later Run
-unhandled Promise rejection becomes run error
-handled Promise rejection is not reported as fatal
-existing console/runtime tests remain green
-race detector remains green
+module compile failure                    → error
+uncaught JavaScript exception             → error
+unhandled Promise rejection               → error
+Goja uncatchable resolver failure         → error
+invalid dou.sleep argument                → JS TypeError / RangeError
+failed installation of dou                → error
+Unref without Ref                         → panic
+Run invoked while another Run is active   → panic
+positive sleep without an active Run      → panic
+broken built-in RangeError assumption     → panic
 ```
 
-Tests that need lifecycle visibility should inspect runtime-private state from the `runtime` package tests rather than expose new production diagnostics.
-
-### `cmd/dou`
-
-End-to-end tests must verify:
-
-```text
-await dou.sleep from main.ts
-sleep from imported module
-A B C ordering for fulfilled sleep(0) Promise continuation
-multiple Promise.all sleeps
-invalid duration error type/message surface
-async continuation throw exits non-zero
-fatal entry throw does not wait for long sleep
-M1 graph error still prevents all execution
-```
-
-### CI smoke
-
-Add one self-contained async smoke test using the built binary with JavaScript tooling absent from `PATH`.
-
-Existing M1 smoke remains.
+There is no global `recover`.
 
 ---
 
-## 23. No new dependency
+## 20. Dependencies
 
-M2 requires only:
+M2 adds no third-party dependency.
+
+It uses only:
 
 ```text
-Go standard library:
+standard library:
+  fmt
   math
   sync
   time
@@ -728,15 +594,65 @@ existing dependency:
   goja
 ```
 
-No third-party timer, scheduler, event loop, Promise, cancellation, or error package is added.
-
-The binary remains Pure Go.
+The binary remains Pure Go and self-contained.
 
 ---
 
-## 24. How would the creators of Go do it?
+## 21. Testing strategy
 
-This section distinguishes documented Go evidence from Dou-specific inference. It does not claim that the Go creators reviewed Dou.
+Runtime tests cover:
+
+```text
+dou.sleep returns Promise<void>
+positive sleep completes
+positive sleep owns liveness
+ignored Promise still completes
+zero/negative path creates no host lifetime
+fulfilled sleep(0) keeps ordinary Promise ordering
+non-number TypeError
+Number object TypeError
+missing duration TypeError
+fraction RangeError
+NaN RangeError
+Infinity RangeError
+positive overflow RangeError
+multiple outstanding sleeps
+fatal run cancels long sleep promptly
+failed Run leaves no stale completion
+unhandled async continuation failure becomes Run error
+handled async failure does not fail Run
+M0 runtime/console behavior remains green
+```
+
+CLI acceptance tests cover:
+
+```text
+await dou.sleep in main.ts
+sleep from imported module
+sleep(0) A/B/C ordering
+Promise.all with multiple sleeps
+invalid duration error surface
+unhandled async continuation exits non-zero
+entry failure does not wait for unrelated sleep
+M1 graph failure prevents sleep execution
+```
+
+CI verifies:
+
+```text
+gofmt
+go test ./...
+go test -race ./...
+CGO_ENABLED=0 go build ./cmd/dou
+existing PATH=/nonexistent M1 module smoke
+new PATH=/nonexistent M2 async smoke
+```
+
+---
+
+## 22. How would the creators of Go do it?
+
+This is a design filter, not a claim that the Go creators reviewed Dou.
 
 ### Technically possible solution
 
@@ -748,80 +664,43 @@ TimerManager
 scheduler
 priority queue
 timer registry
-numeric timer IDs
-clearTimeout
+timer IDs
 setTimeout
 setInterval
+clearTimeout
 AbortController
-context propagation framework
-native runtime modules
-async provider registry
+context framework
 worker pool
-custom Promise job queue
+custom Promise queue
+native runtime modules
 ```
 
-All are technically possible. None is required for the accepted M2 behavior.
+None is required by the M2 behavior.
 
 ### Go-aligned solution
 
-Use the concrete standard primitives already matching the problem:
+Use concrete primitives that already match the problem:
 
 ```text
 one host function
 Goja Promise
-one goroutine per outstanding positive sleep
+one goroutine per positive sleep
 time.Timer
-channel close for run cancellation
-sync.WaitGroup for teardown
+one cancellation channel per Run
+sync.WaitGroup
 existing Post
 existing Ref / Unref
 existing owner loop
 ```
 
-The main flow stays readable without learning a new framework.
+### Documented Go principles and mechanisms
 
-### Dou decision
+- Go's design material emphasizes simplicity, readability, orthogonality, and minimal concepts.
+- `time.Sleep` exposes a simple positive-vs-non-positive semantic boundary.
+- `time.Timer`, goroutines, channels, and `sync.WaitGroup` are direct standard-library concurrency mechanisms.
+- Go favors explicit ownership and straightforward composition over framework machinery without a demonstrated need.
 
-Dou installs `dou.sleep` directly on the runtime.
-
-For a positive duration it creates a Goja Promise, takes one liveness reference, starts one cancellable standard-library timer worker, and posts a single completion back to the existing owner.
-
-For a non-positive duration it fulfills the Promise immediately without host work.
-
-The existing event loop also adopts Goja's Promise rejection tracker because public Promise-based host behavior now requires fatal unhandled async failures to be observable as run errors.
-
-### What we deliberately do NOT build
-
-```text
-new package for timers
-Timer interface
-TimerManager
-timer registry
-timer handle
-public cancellation
-setTimeout/setInterval
-second event loop
-second scheduler
-second microtask queue
-worker pool
-context framework
-native dou module system
-dou.time namespace
-duration type
-fraction rounding
-```
-
-### Evidence
-
-**Documented Go principles and mechanisms:**
-
-- Go's official design material emphasizes simplicity, readability, orthogonality, and avoiding unnecessary concepts.
-- `time.Sleep` defines the simple public semantic boundary: positive waits; zero or negative returns immediately.
-- `time.Timer` and channels are standard-library mechanisms for waiting while retaining a cancellation path.
-- goroutines and channels are direct Go concurrency primitives.
-- `sync.WaitGroup` exists to wait for a collection of goroutines/tasks to complete.
-
-Primary Go references:
+Primary references:
 
 - https://go.dev/doc/faq
 - https://go.dev/talks/2015/gophercon-goevolution.slide
@@ -830,108 +709,104 @@ Primary Go references:
 - https://pkg.go.dev/time#Timer
 - https://pkg.go.dev/sync#WaitGroup
 
-**Documented Goja mechanisms:**
+### Documented Goja mechanisms
 
-- `Runtime.NewPromise` creates a Promise plus resolving functions and explicitly warns that resolving functions are not goroutine-safe; its documented example returns resolution through an event loop.
+- `Runtime.NewPromise` creates a Promise plus resolving functions and explicitly states those functions are not goroutine-safe.
+- Goja's documented example resolves host work by returning through an event loop.
 - `Runtime.SetPromiseRejectionTracker` is the provided host hook for rejected Promises without handlers.
 
-Pinned source evidence:
-
-- `github.com/dop251/goja` commit `8f1c0696a37b`, `builtin_promise.go`
-
-**Dou inference:**
-
-- Promise is the public TypeScript composition mechanism because it already exists in Goja and avoids adding a callback-timer model.
-- `dou` is the smallest explicit host namespace.
-- integer milliseconds are the smallest unambiguous bridge from JavaScript Number to host duration for this one API.
-- a run-scoped closed channel is simpler than introducing a cancellation framework for one internal lifetime signal.
-- one timer goroutine per outstanding sleep is preferable to a scheduler/registry until measured scale demonstrates a real problem.
-
-### Deviations and justification
-
-The implementation uses `time.NewTimer` rather than literally blocking in `time.Sleep`.
+Pinned Goja source:
 
 ```text
-rule being preserved:
-  simple sleep semantics
-
-concrete reason:
-  fatal JavaScript failure must terminate without waiting for unrelated sleep duration
-
-simple alternative rejected:
-  goroutine calling time.Sleep cannot stop early
-
-complexity cost accepted:
-  one Timer and one select per positive sleep
-
-removal criterion:
-  none while fatal-run cancellation remains a requirement
+github.com/dop251/goja
+commit 8f1c0696a37b
 ```
 
-This is the minimum additional mechanism required by the accepted BDD.
+### Dou inference
+
+- Promise is the public TypeScript composition mechanism because it already exists in Goja.
+- `dou` is the smallest explicit host namespace.
+- integer milliseconds are the smallest unambiguous Number-to-duration contract for this one API.
+- one cancellable timer goroutine per outstanding sleep is simpler than a scheduler until measurement proves otherwise.
+- one run-scoped closed channel is simpler than a cancellation framework for one internal lifecycle signal.
+
+### Deviation and justification
+
+Dou uses `time.NewTimer` instead of literally calling `time.Sleep`.
+
+```text
+reason:
+  fatal JavaScript failure must not wait for unrelated sleeps
+
+simpler alternative rejected:
+  time.Sleep cannot be stopped early
+
+complexity accepted:
+  one Timer + one select per positive sleep
+
+removal criterion:
+  none while fatal-run cancellation remains required
+```
+
+No other deviation is required.
 
 ---
 
-## 25. Derived design gates
-
-These are resolved by the Design Law and the accepted BDD, not offered as architecture choices.
+## 23. Accepted design gates
 
 ```text
 [x] no new architectural package
-[x] `dou` installed directly by runtime
+[x] `dou` installed directly by Runtime
 [x] `dou.sleep` implemented directly in internal/runtime
 [x] Goja NewPromise is the Promise mechanism
-[x] resolver called only on owner
-[x] existing Post is the only worker-to-owner bridge
-[x] existing Ref/Unref remains the healthy liveness mechanism
+[x] resolver executes only on the owner
+[x] Post is the only worker-to-owner bridge
+[x] Ref/Unref remains the healthy liveness mechanism
 [x] one goroutine per positive outstanding sleep
-[x] standard time.Timer provides cancellable wait
-[x] one run-scoped done channel provides fatal-run cancellation
+[x] time.Timer provides cancellable waiting
+[x] one run-scoped done channel provides failed-run cancellation
 [x] one WaitGroup provides worker teardown
 [x] no timer registry or IDs
 [x] no public cancellation
-[x] non-positive sleep starts no host work
+[x] non-positive sleep creates no host work
 [x] duration conversion cannot overflow
-[x] Promise rejection tracker handles fatal unhandled async failure
-[x] rejection order is deterministic without map iteration
+[x] primitive Number boundary is explicit
+[x] Promise rejection tracker handles unhandled async failure
+[x] rejection ordering does not depend on map iteration
 [x] M1 module package remains unchanged
 [x] top-level await remains unchanged
 [x] no new third-party dependency
-[x] no second event loop/scheduler/microtask queue
+[x] no second event loop, scheduler, or microtask queue
 [x] SDD answers "How would the creators of Go do it?"
-[ ] human review confirms that this SDD faithfully implements the accepted BDD and Design Law
+[x] human review accepted through the explicit implementation request
 ```
-
-No implementation begins until the final review gate is accepted.
 
 ---
 
-## 26. Implementation Definition of Done
-
-M2 implementation will be complete when:
+## 24. Implementation Definition of Done
 
 ```text
-[ ] accepted M2 BDD scenarios pass
-[ ] dou.sleep positive path passes
-[ ] zero/negative immediate path passes
-[ ] duration validation tests pass
-[ ] multiple outstanding sleeps pass
-[ ] liveness tests pass
-[ ] owner-only Promise resolution is verified
-[ ] fatal run cancels sleep workers without waiting for duration
-[ ] failed Run leaves no stale M2 completion
-[ ] unhandled async continuation failure returns non-zero
-[ ] handled rejection does not fail the run
-[ ] M1 module behavior remains green
-[ ] M0 console/runtime behavior remains green
-[ ] no timer/scheduler abstraction was introduced
-[ ] no new dependency was introduced
-[ ] gofmt check passes
-[ ] go test ./... passes
-[ ] go test -race ./... passes
-[ ] CGO_ENABLED=0 go build ./cmd/dou passes
-[ ] existing module smoke passes
-[ ] async PATH=/nonexistent smoke passes
+[x] accepted M2 BDD scenarios pass
+[x] dou.sleep positive path passes
+[x] zero/negative immediate path passes
+[x] duration validation tests pass
+[x] multiple outstanding sleeps pass
+[x] liveness tests pass
+[x] owner-only Promise resolution is preserved
+[x] fatal Run cancels sleep workers without waiting for duration
+[x] failed Run leaves no stale M2 completion
+[x] unhandled async continuation failure returns non-zero
+[x] handled rejection does not fail the Run
+[x] M1 module behavior remains green
+[x] M0 console/runtime behavior remains green
+[x] no timer/scheduler abstraction was introduced
+[x] no new dependency was introduced
+[x] gofmt check passes
+[x] go test ./... passes
+[x] go test -race ./... passes
+[x] CGO_ENABLED=0 go build ./cmd/dou passes
+[x] existing module smoke passes
+[x] async PATH=/nonexistent smoke passes
 ```
 
-Implementation may not weaken the accepted BDD or this SDD.
+M2 is implementation-complete on `feat/m2-async-lifecycle` and is ready for final branch review before PR/merge.
