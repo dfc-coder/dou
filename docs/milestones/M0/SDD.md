@@ -1,23 +1,23 @@
 # Dou — M0 Software Design Document
 
-**Estado:** Proposed for review  
+**Status:** Implemented, pending merge review  
 **Milestone:** M0  
-**Arquitectura:** TypeScript-first → esbuild Go API → Dou owner loop → Goja  
-**Principio:** One runtime. One way.
+**Architecture:** TypeScript-first → esbuild Go API → Dou owner loop → Goja  
+**Principle:** One runtime. One way.
 
-## 1. Propósito
+## 1. Purpose
 
-Este documento define cómo construir M0 de Dou después de incorporar una decisión fundacional adicional:
+This document defines the technical design for M0.
 
-> Cada instancia de `goja.Runtime` tiene un único owner de ejecución. Go puede realizar trabajo concurrente en otras goroutines, pero cualquier interacción posterior con Goja debe volver al owner mediante una cola interna.
+The foundational runtime rule is:
 
-La idea se inspira en el mecanismo observado en Bento con QuickJS y en el event loop oficial de `goja_nodejs`, pero Dou no copia sus arquitecturas completas ni depende de ellas.
+> Every `goja.Runtime` instance has one execution owner. Go may perform concurrent work in other goroutines, but every interaction with Goja must return to that owner through the runtime boundary.
 
-M0 debe dejar construido el núcleo correcto para futuras APIs async sin implementar todavía timers, filesystem, HTTP o networking públicos.
+M0 establishes the smallest correct runtime core for future asynchronous host APIs without exposing timers, filesystem, HTTP, or networking yet.
 
 ---
 
-# 2. Flujo completo
+## 2. End-to-end flow
 
 ```text
 main.ts
@@ -32,7 +32,7 @@ internal/frontend.Transform
 esbuild Transform Go API
    │
    ▼
-JavaScript []byte
+JavaScript []byte in memory
    │
    ▼
 internal/runtime.Runtime
@@ -50,14 +50,14 @@ console.log
 stdout
 ```
 
-La futura frontera concurrente queda preparada así:
+The future concurrency boundary is already explicit:
 
 ```text
 Go worker goroutine
        │
        │ blocking/concurrent work
        ▼
-    result
+     result
        │
        │ Post(task)
        ▼
@@ -69,29 +69,29 @@ goja.Runtime
 
 ---
 
-# 3. Decisiones arquitectónicas
+## 3. Architectural decisions
 
 ```text
 Implementation          Go
-Source                   TypeScript
-Frontend M0              esbuild Transform Go API
-Engine                   Goja only
-Goja instances/program   one
-Goja owner               one execution context
-Cross-goroutine bridge   Post queue
-Liveness                 refs + pending tasks
-Promise job semantics    Goja
-Public async APIs        none in M0
-CLI framework            none
-Engine abstraction       none
-Frontend abstraction     none
+Source                  TypeScript
+Frontend M0             esbuild Transform Go API
+Engine                  Goja only
+Goja instances/program  one
+Goja owner              one execution context
+Cross-goroutine bridge  Post queue
+Liveness                refs + pending tasks
+Promise job semantics   Goja
+Public async APIs       none in M0
+CLI framework           none
+Engine abstraction      none
+Frontend abstraction    none
 ```
 
 ---
 
-# 4. Por qué M0 incorpora owner loop
+## 4. Why the owner loop belongs in M0
 
-La implementación mínima anterior podía ser:
+The absolute minimum implementation could have been:
 
 ```text
 RunScript
@@ -99,69 +99,55 @@ RunScript
 exit
 ```
 
-Eso funciona para `console.log`, pero deja sin resolver la regla más importante para cualquier futura operación async: `goja.Runtime` no es goroutine-safe.
+That is enough for a synchronous `console.log`, but it leaves the most important future async constraint unresolved: `goja.Runtime` is not goroutine-safe.
 
-Si Dou construyera primero un runtime sin ownership y añadiera I/O más tarde, tendría que cambiar el corazón del runtime cuando apareciera la primera Promise nativa.
+If Dou first built a runtime with no ownership model and added host I/O later, the first native Promise API would force a rewrite of the runtime core.
 
-El owner loop no se añade para anticipar múltiples features hipotéticas. Se añade para satisfacer una restricción concreta del engine elegido y fijar una única vía de acceso a Goja desde el principio.
+The owner loop is therefore not speculative infrastructure. It directly satisfies a concrete constraint of the chosen engine and establishes one execution path from the beginning.
 
-M0 sigue sin implementar una API async pública.
+M0 still exposes no public async API.
 
 ---
 
-# 5. Referencia conceptual, no copia de Bento
+## 5. Reference mechanisms, not copied architecture
 
-De Bento tomamos el mecanismo:
+Bento and `goja_nodejs` are useful technical references for mechanisms such as:
 
 ```text
-engine single-owner
+single-owner JS execution
 background Go work
-Post back to owner
-liveness references
+posting completion back to the owner
+liveness accounting
 ```
 
-No tomamos:
+Dou does not inherit:
 
 ```text
 engine registry
 QuickJS adapter
 Node compatibility
-timer API
+timer APIs
 module system
-CJS
+CommonJS
 network bridge
-Bento event loop implementation
+Bento's event loop implementation
 ```
 
-La regla sigue siendo:
+Canonical rule:
 
-> Estudiar mecanismos, no copiar decisiones.
+> **Study mechanisms, not decisions.**
 
 ---
 
-# 6. Diferencia importante entre QuickJS y Goja
+## 6. Goja Promise semantics
 
-Bento necesita llamar explícitamente a QuickJS para drenar microtasks mediante `ExecutePendingJobs()`.
+QuickJS-based runtimes may need explicit pending-job draining. Dou must not invent an equivalent mechanism merely because another runtime has one.
 
-Dou no debe inventar una API equivalente.
+Goja owns its Promise job semantics internally. `Promise`, resolve/reject functions, and other Goja values must still respect the single-owner rule.
 
-Goja mantiene internamente su cola de Promise jobs. Su API pública de Promises exige que `Promise`, `resolve`, `reject` y los valores derivados se utilicen respetando el owner del runtime. El proyecto oficial `goja_nodejs` vuelve al loop antes de manipular el VM.
-
-Por lo tanto:
+Therefore Dou's model is:
 
 ```text
-Bento / QuickJS
-callback
-  ↓
-QuickJS
-  ↓
-DrainMicrotasks explícito
-```
-
-mientras que Dou será:
-
-```text
-Dou / Goja
 owner task
   ↓
 Goja resolve/reject/call
@@ -169,13 +155,19 @@ Goja resolve/reject/call
 Goja Promise job semantics
 ```
 
-Dou no mantiene una segunda microtask queue.
+Dou does not implement:
 
-La integración debe validarse con un test real de Promise settlement.
+```text
+custom Promise class
+second microtask queue
+DrainMicrotasks abstraction
+```
+
+Correctness is verified with a real Promise integration test.
 
 ---
 
-# 7. Estructura del repositorio M0
+## 7. Repository structure
 
 ```text
 dou/
@@ -208,7 +200,7 @@ dou/
 └── README.md
 ```
 
-No se crean todavía:
+M0 deliberately does not create:
 
 ```text
 internal/engine
@@ -221,28 +213,26 @@ internal/packages
 internal/config
 ```
 
-El owner loop pertenece al runtime y permanece dentro de `internal/runtime`.
+The owner loop belongs to `internal/runtime` because it is part of runtime ownership, not a general scheduler.
 
 ---
 
-# 8. Dependencias externas
+## 8. External dependencies
 
-M0 necesita sólo:
+M0 requires only two direct implementation dependencies:
 
 ```text
 github.com/dop251/goja
 github.com/evanw/esbuild/pkg/api
 ```
 
-No se añade `goja_nodejs` como dependencia.
-
-Su event loop se utiliza como referencia técnica, no como plataforma de Dou.
+`goja_nodejs` is not a dependency. It is only a technical reference.
 
 ---
 
-# 9. CLI
+## 9. CLI
 
-`main()` adapta el proceso a una función testeable:
+`main()` adapts process state to a testable function:
 
 ```go
 func main() {
@@ -250,13 +240,13 @@ func main() {
 }
 ```
 
-La función principal de orquestación será aproximadamente:
+The orchestration function is:
 
 ```go
 func run(args []string, stdout, stderr io.Writer) int
 ```
 
-Responsabilidad:
+Its responsibility is linear:
 
 ```text
 args
@@ -274,39 +264,53 @@ runtime.Run
 exit status
 ```
 
-La CLI no conoce Goja directamente.
+The CLI does not know Goja directly.
+
+Minimal usage:
+
+```text
+usage: dou run <file.ts>
+```
+
+Expected failures use early returns and are printed by the CLI to stderr.
 
 ---
 
-# 10. Frontend
+## 10. Frontend
 
-Contrato:
+Contract:
 
 ```go
 func Transform(filename string, source []byte) ([]byte, error)
 ```
 
-Implementación M0:
+M0 uses only esbuild's transform API:
 
 ```go
 api.Transform(string(source), api.TransformOptions{
     Loader:     api.LoaderTS,
     Sourcefile: filename,
-    // target explícito validado contra Goja
+    Target:     api.ES2015,
+    Platform:   api.PlatformNeutral,
+    LogLevel:   api.LogLevelSilent,
 })
 ```
 
-Sólo se usa `api.Transform`.
+Rules:
 
-No se usa `api.Build`.
+- `api.Transform` only;
+- never `api.Build`;
+- no bundling;
+- no generated JavaScript file on disk;
+- `internal/frontend` is the only package that imports esbuild.
 
-`internal/frontend` es el único package que importa esbuild.
+`Target` is an implementation compatibility decision and should continue to be justified by Goja compatibility rather than Node/browser compatibility.
 
 ---
 
-# 11. Runtime
+## 11. Runtime
 
-Estructura conceptual:
+Core structure:
 
 ```go
 type Runtime struct {
@@ -316,7 +320,7 @@ type Runtime struct {
 }
 ```
 
-No existe:
+There is no:
 
 ```text
 Engine
@@ -326,13 +330,13 @@ GojaAdapter
 RuntimeProvider
 ```
 
-`Runtime` depende directamente de Goja.
+`Runtime` depends directly on Goja.
 
 ---
 
-# 12. Creación del Runtime
+## 12. Runtime creation
 
-Conceptualmente:
+The constructor returns expected initialization failures as `error`:
 
 ```go
 func New(stdout io.Writer) (*Runtime, error) {
@@ -353,23 +357,19 @@ func New(stdout io.Writer) (*Runtime, error) {
 }
 ```
 
-El runtime queda listo para ejecutar después de `New()`.
-
-Los fallos esperables de inicialización se devuelven como `error`; no se convierten en `panic`.
-
-No existen fases `Start`, `Boot`, `Prepare` o `Configure` en M0.
+No `Start`, `Boot`, `Prepare`, `Configure`, builder, or factory phase exists in M0.
 
 ---
 
-# 13. Owner de Goja
+## 13. Goja ownership
 
-El owner no representa un OS thread.
+The owner is not an OS thread abstraction.
 
-Representa la única secuencia de ejecución autorizada a tocar una instancia concreta de `goja.Runtime`.
+It is the single execution sequence authorized to touch one `goja.Runtime` instance.
 
-Durante `Runtime.Run`, la goroutine que ejecuta el loop es el owner lógico.
+During `Runtime.Run`, the goroutine executing the loop is the logical owner.
 
-Toda operación que use alguno de estos elementos debe ocurrir allí:
+These values and operations belong to the owner:
 
 ```text
 goja.Runtime
@@ -377,19 +377,17 @@ goja.Value
 goja.Object
 goja.Promise
 Promise resolve/reject
-JS function calls
+JavaScript function calls
 vm.Set / vm.Get
 ```
 
-Una goroutine de trabajo sólo puede manipular valores Go independientes del VM.
+Worker goroutines may manipulate only Go data independent of the VM.
 
 ---
 
-# 14. Diseño del owner loop
+## 14. Event loop structure
 
-El loop es una implementación interna pequeña.
-
-Conceptualmente:
+The loop is deliberately small:
 
 ```go
 type eventLoop struct {
@@ -399,31 +397,25 @@ type eventLoop struct {
     pending []task
     wake    chan struct{}
 
-    refs int // owner-only
+    refs int
 }
 
 type task func(*goja.Runtime) error
 ```
 
-`mu` protege únicamente la cola `pending`.
+`mu` protects only `pending`.
 
-No protege Goja.
+It does **not** protect Goja. Dou does not make Goja "thread-safe" by putting a mutex around VM calls. Only the owner uses the VM.
 
-Goja no se vuelve concurrent-safe mediante un mutex; simplemente sólo el owner lo utiliza.
+`refs` is owner-only and therefore does not require a mutex or atomic operation.
 
 ---
 
-# 15. `Post`
+## 15. `Post`
 
-Contrato conceptual:
+`Post` is the only cross-goroutine bridge into the runtime owner.
 
-```go
-func (l *eventLoop) post(fn task)
-```
-
-`Post` es seguro desde cualquier goroutine.
-
-Implementación conceptual:
+Conceptually:
 
 ```go
 func (l *eventLoop) post(fn task) {
@@ -438,109 +430,93 @@ func (l *eventLoop) post(fn task) {
 }
 ```
 
-La función sólo encola.
+Properties:
 
-Nunca ejecuta el callback en la goroutine que hizo `Post`.
-
----
-
-# 16. Orden de tareas
-
-Las tareas se ejecutan serialmente.
-
-Para posts hechos secuencialmente desde una misma goroutine:
-
-```text
-Post(A)
-Post(B)
-Post(C)
-```
-
-el owner observa:
-
-```text
-A
-B
-C
-```
-
-No se promete un orden global determinista entre goroutines diferentes que compiten simultáneamente por publicar trabajo.
+- safe to call from another goroutine;
+- only enqueues work;
+- never executes the callback on the producer goroutine;
+- preserves sequential order from the same producer;
+- does not promise deterministic global order between simultaneous producers.
 
 ---
 
-# 17. Wake channel
+## 16. Wake channel
 
-El loop utiliza:
+The loop uses:
 
 ```go
 wake chan struct{}
 ```
 
-con capacidad 1.
+with capacity `1`.
 
-Objetivo:
+The channel is only a wake signal. The actual work is stored in `pending`.
 
-- despertar al owner cuando llega trabajo;
-- no bloquear al producer;
-- coalescer múltiples señales cuando ya existe una pendiente.
+A buffered signal avoids blocking producers and safely coalesces repeated wakeups.
 
-La cola contiene el trabajo real.
-
-El channel sólo es una señal.
+A stale wake can cause at most one extra loop iteration; it cannot lose queued work.
 
 ---
 
-# 18. Pending queue
+## 17. Pending queue
 
-El owner obtiene un snapshot de tareas:
+The owner snapshots pending tasks under the mutex and executes them after releasing it.
+
+Conceptually:
 
 ```go
 func (l *eventLoop) takePending() []task
 ```
 
-La operación:
+Rules:
 
-1. toma `mu`;
-2. intercambia la slice;
-3. libera `mu`;
-4. ejecuta callbacks sin mantener el lock.
+1. lock;
+2. take/swap the slice;
+3. unlock;
+4. execute callbacks serially.
 
-Nunca se mantiene el mutex mientras se entra a Goja.
+The mutex is never held while entering Goja.
 
 ---
 
-# 19. Liveness: `Ref` y `Unref`
+## 18. Liveness: `Ref` and `Unref`
 
-El runtime necesita distinguir:
-
-```text
-no hay callback ahora
-```
-
-de:
+The runtime must distinguish:
 
 ```text
-no existe más trabajo futuro
+there is no callback ready now
 ```
 
-Para eso M0 introduce accounting interno:
+from:
+
+```text
+there will never be future work
+```
+
+`Ref`/`Unref` provide that distinction.
 
 ```go
 func (l *eventLoop) ref()
 func (l *eventLoop) unref()
 ```
 
-`refs` se modifica únicamente desde el owner.
+Semantic separation:
 
-No necesita mutex.
+```text
+Post  → work is ready for the owner
+Ref   → future work exists but is not ready yet
+Unref → that future-work lifecycle has completed
+```
 
-Un `Unref` sin `Ref` previo representa una invariante interna rota y puede hacer `panic`; no es un error operativo recuperable.
+`Ref` and `Unref` are owner-only by design.
+
+An `Unref` with no matching `Ref` is a broken internal invariant and therefore a `panic`, not an expected runtime error.
 
 ---
 
-# 20. Protocolo de una futura operación async
+## 19. Async host-work protocol
 
-El patrón obligatorio será:
+The required pattern for future host work is:
 
 ```go
 loop.ref()
@@ -550,14 +526,12 @@ go func() {
 
     loop.post(func(vm *goja.Runtime) error {
         defer loop.unref()
-
-        // resolver/rechazar Promise o llamar JS aquí
         return deliver(vm, result, err)
     })
 }()
 ```
 
-Propiedades:
+Responsibilities:
 
 ```text
 blocking work       → worker goroutine
@@ -566,11 +540,13 @@ completion delivery → Post
 lifetime            → Ref/Unref
 ```
 
+A worker must never capture and manipulate Goja values directly.
+
 ---
 
-# 21. Regla crítica: completion antes de `Unref`
+## 20. Completion before final `Unref`
 
-Esto está prohibido:
+This is invalid:
 
 ```text
 worker
@@ -578,7 +554,7 @@ worker
   Post(completion)
 ```
 
-porque existe una ventana:
+because it creates a window where:
 
 ```text
 refs == 0
@@ -587,7 +563,7 @@ pending == 0
 → completion arrives too late
 ```
 
-La forma correcta es:
+The valid order is:
 
 ```text
 worker
@@ -597,36 +573,25 @@ worker
   )
 ```
 
-Así la liberación de la referencia ocurre dentro del owner después de que la completion ya forma parte del trabajo del loop.
+The reference is released on the owner only after the completion has entered the runtime work queue.
 
 ---
 
-# 22. `Post` no implica `Ref`
+## 21. `Post` does not imply `Ref`
 
-`Post` por sí solo no mantiene vivo al runtime para trabajo futuro todavía no encolado.
+`Post` represents work that is already ready.
 
-Esto es deliberado.
+It does not keep the runtime alive for future work that has not yet been queued.
 
-Una operación que sale del owner y continuará en background debe tomar una referencia antes de salir.
+A host operation that leaves the owner and continues asynchronously must acquire `Ref` before launching the worker.
 
-Eso evita mezclar dos conceptos:
-
-```text
-Post → hay trabajo listo para ejecutar
-Ref  → habrá trabajo que todavía no está listo
-```
+Keeping these responsibilities separate makes the lifecycle easier to reason about.
 
 ---
 
-# 23. Ejecución del loop
+## 22. Loop execution
 
-Contrato conceptual:
-
-```go
-func (l *eventLoop) run(entry task) error
-```
-
-Pseudoimplementación:
+Conceptually:
 
 ```go
 func (l *eventLoop) run(entry task) error {
@@ -654,15 +619,17 @@ func (l *eventLoop) run(entry task) error {
 }
 ```
 
-La implementación vuelve a comprobar pending antes de dormir.
+The loop rechecks pending work before sleeping.
 
-El protocolo `Ref` garantiza que un producer legítimo que todavía no publicó su completion mantiene al loop vivo.
+A legitimate producer of future work must already be protected by `Ref`, so an idle runtime may exit safely when `refs == 0` and no tasks are pending.
+
+The first task error is returned immediately. M0 has no reason to aggregate task errors.
 
 ---
 
-# 24. `Runtime.Run`
+## 23. `Runtime.Run`
 
-Conceptualmente:
+The entry program executes through the same owner path used for future completions:
 
 ```go
 func (r *Runtime) Run(filename string, source []byte) error {
@@ -673,132 +640,118 @@ func (r *Runtime) Run(filename string, source []byte) error {
 }
 ```
 
-Esto garantiza que incluso la ejecución inicial entra por el mismo owner que procesará trabajo posterior.
+There are not separate synchronous and asynchronous VM ownership paths.
 
-No hay dos rutas:
-
-```text
-initial JS path
-async JS path
-```
-
-Ambas pertenecen al mismo owner.
+Both belong to one owner.
 
 ---
 
-# 25. `RunScript`
+## 24. Source identity
 
-Dou utiliza:
+Dou executes with:
 
 ```go
 vm.RunScript(filename, source)
 ```
 
-para conservar identidad del source en errores.
+so runtime diagnostics retain the original source filename.
 
-El JavaScript sigue siendo generado en memoria.
-
-No se crea `main.js`.
+Generated JavaScript remains in memory and is never written as `main.js`.
 
 ---
 
-# 26. Promises
+## 25. Promises
 
-Goja provee Promises y su job queue.
+Goja owns Promises and their internal job processing.
 
-Dou no implementa:
+For future host APIs:
 
 ```text
-Promise class propia
-microtask queue propia
-DrainMicrotasks propio
+owner creates Promise
+      ↓
+owner Ref
+      ↓
+worker computes pure Go result
+      ↓
+worker Post
+      ↓
+owner resolves/rejects Promise
+      ↓
+owner Unref
 ```
 
-Para futuras host APIs, Promise y sus callbacks se manipulan únicamente en el owner.
+`resolve` and `reject` are never called directly from worker goroutines.
 
-Si el resultado llega desde otra goroutine:
-
-```go
-go func() {
-    result := work()
-
-    loop.post(func(vm *goja.Runtime) error {
-        defer loop.unref()
-        return deliverPromise(vm, result)
-    })
-}()
-```
-
-`resolve` y `reject` nunca se llaman directamente desde el worker.
+A real integration test proves that a Promise continuation executes after owner-side settlement.
 
 ---
 
-# 27. `console.log` y errores de salida
+## 26. `console.log`
 
-`console.log` escribe en el `io.Writer` inyectado al runtime.
+`console.log` writes to the `io.Writer` injected into the runtime.
 
-Los argumentos primitivos se convierten a string y se escriben separados por espacios.
+M0 converts primitive arguments to strings and joins them with spaces.
 
-M0 no intenta reproducir `util.inspect`, placeholders o formatting avanzado de Node/browser.
+It deliberately does not reproduce Node `util.inspect`, browser DevTools formatting, or complex placeholders.
 
-Un error del `io.Writer` no se ignora.
+A writer failure must not be ignored.
 
-Como el fallo ocurre dentro de una llamada JavaScript, Dou lo convierte en una excepción JavaScript mediante Goja. Esto permite dos comportamientos coherentes:
+Because the failure occurs inside JavaScript execution, it crosses the host boundary as a JavaScript exception using Goja's exception mechanism.
 
-```text
-console.log falla y JS no captura
-    ↓
-Runtime.Run retorna error
-    ↓
-CLI escribe stderr y sale != 0
-```
-
-O bien:
+This allows:
 
 ```text
-try/catch en JavaScript
+uncaught console write failure
     ↓
-la excepción host es capturable
+Runtime.Run returns an error
     ↓
-el programa puede decidir cómo continuar
+CLI writes stderr and exits non-zero
 ```
 
-El `panic` utilizado por Goja para lanzar esa excepción pertenece a la frontera de excepción de Goja y no representa un panic normal de Dou escapando al usuario.
+and also:
+
+```text
+JavaScript try/catch
+    ↓
+host write failure is caught
+    ↓
+program decides how to continue
+```
+
+The `panic(vm.NewGoError(...))` pattern used to throw through Goja is part of Goja's JavaScript exception boundary; it is not a normal Dou panic escaping to the process.
 
 ---
 
-# 28. Política de errores
+## 27. Error policy
 
-Dou sigue tres fronteras:
-
-```text
-fallo esperado de Go      → error
-fallo host dentro de JS   → JavaScript exception
-invariante interna rota   → panic
-```
-
-Ejemplos:
+Dou uses three failure boundaries:
 
 ```text
-archivo inexistente       → error
-TypeScript inválido       → error
-fallo al instalar host API→ error
-JS uncaught exception     → error devuelto por Goja
-stdout falla dentro de JS → JS exception
-Unref sin Ref             → panic
+expected Go failure       → error
+host failure inside JS    → JavaScript exception
+broken internal invariant → panic
 ```
 
-No existe `recover` global para ocultar bugs internos.
+Examples:
+
+```text
+missing source file       → error
+invalid TypeScript        → error
+host installation failure→ error
+uncaught JS exception     → error returned by Goja
+stdout failure inside JS  → JavaScript exception
+Unref without Ref         → panic
+```
+
+There is no global `recover` to hide internal bugs.
 
 ---
 
-# 29. CLI y stderr
+## 28. stderr ownership
 
-La CLI posee la presentación de errores.
+Frontend and runtime return errors. They do not print diagnostics directly to stderr.
 
-Frontend y runtime retornan errores; no escriben diagnósticos directamente a stderr.
-
-La CLI usa early returns:
+The CLI owns error presentation:
 
 ```text
 parse args
@@ -814,17 +767,13 @@ runtime.Run
 success → status 0
 ```
 
-La ayuda mínima es:
-
-```text
-usage: dou run <file.ts>
-```
+For `os.ReadFile`, the CLI prints the returned error directly instead of redundantly prefixing a filename already present in `*os.PathError`.
 
 ---
 
-# 30. Testing
+## 29. Testing
 
-M0 debe probar como mínimo:
+M0 tests at least:
 
 ```text
 frontend
@@ -835,14 +784,14 @@ frontend
 runtime
   JavaScript execution
   console.log primitives
-  stdout failure as catchable JS exception
+  stdout failure as catchable JavaScript exception
   uncaught exception propagation
   real Promise settlement through Post
 
 event loop
-  entry on owner
-  Post from goroutine
-  same-producer order
+  entry uses the same Goja VM
+  Post from another goroutine
+  same-producer ordering
   Ref keeps runtime alive
   idle exit
   completion before final Unref
@@ -851,14 +800,14 @@ event loop
 CLI
   hello world
   no generated main.js
-  bad command / args
+  unknown command / bad args
   missing file
   non-.ts entry
   frontend error
   runtime exception
 ```
 
-Además:
+Repository verification:
 
 ```bash
 go test ./...
@@ -866,39 +815,41 @@ go test -race ./...
 CGO_ENABLED=0 go build ./cmd/dou
 ```
 
-El smoke test CI ejecuta el binario con `PATH=/nonexistent` para probar que Node, npm, tsc o un executable de esbuild no son requisitos de ejecución.
+The CI smoke test executes the built binary with `PATH=/nonexistent` to prove that Node, npm, tsc, or an esbuild executable are not runtime requirements.
 
 ---
 
-# 31. ¿Cómo lo harían los creadores de Go?
+## 30. How would the creators of Go do it?
 
-### Solución técnicamente posible
+### Technically possible solution
 
-Podríamos construir M0 con un `Engine` abstracto, un scheduler separado, factories, interfaces para frontend/runtime, un event loop genérico, una capa de errores propia y adaptadores para cada host API.
+M0 could use an abstract `Engine`, a separate scheduler, factories, frontend/runtime interfaces, a generic event-loop framework, a custom error hierarchy, and host adapters for every capability.
 
-También podríamos ocultar errores de I/O o convertir todos los panics en errores mediante un `recover` global.
+It could also ignore I/O failures or catch every panic globally and repackage it as a runtime error.
 
-### Solución alineada con Go
+All of those approaches are technically possible.
 
-Usar directamente las primitivas que resuelven el problema actual:
+### Go-aligned solution
+
+Use the concrete primitives required by the current problem:
 
 ```text
-esbuild Transform para lowering
-Goja directo para ejecución
-Runtime concreto
-owner loop pequeño
-sync.Mutex sólo para pending
-chan struct{} para wake
-io.Writer para stdout
-error para fallos esperables
-panic sólo para invariantes internas
+esbuild Transform for lowering
+Goja directly for execution
+one concrete Runtime
+small owner loop
+sync.Mutex only for pending work
+chan struct{} for wakeup
+io.Writer for output
+error for expected failures
+panic only for broken invariants
 ```
 
-La concurrencia no se resuelve volviendo Goja “thread-safe”; se resuelve estableciendo ownership.
+Concurrency is not solved by making Goja "thread-safe." It is solved through explicit ownership.
 
-### Decisión de Dou
+### Dou decision
 
-M0 mantiene una sola ruta:
+M0 keeps one path:
 
 ```text
 .ts
@@ -912,21 +863,21 @@ owner loop
 Goja
 ```
 
-Las tres primitivas de lifecycle tienen responsabilidades separadas:
+The lifecycle primitives remain orthogonal:
 
 ```text
-Post  → trabajo listo para el owner
-Ref   → trabajo futuro todavía pendiente
-Unref → ese trabajo futuro terminó su lifecycle
+Post  → ready work
+Ref   → future work not ready yet
+Unref → future work lifecycle completed
 ```
 
-No se agrega una abstracción de frontend para el eventual reemplazo de esbuild por TypeScript-Go. Esa abstracción sólo se evaluará cuando exista una segunda implementación real que deba convivir o reemplazar la actual.
+No frontend interface is created for a future TypeScript-Go migration. That decision is revisited only when a second real implementation exists or the replacement becomes concrete.
 
-### Qué estamos deliberadamente NO construyendo
+### What we are deliberately NOT building
 
 ```text
 Engine abstraction
-Frontend interface/registry
+Frontend abstraction/registry
 scheduler package
 Node compatibility
 CommonJS
@@ -941,50 +892,50 @@ second microtask queue
 global panic recovery
 ```
 
-### Evidencia
+### Evidence
 
-- **Principio documentado:** Go trata los errores como valores y favorece manejo explícito de fallos esperables.
-- **Principio documentado:** goroutines, channels, mutexes e interfaces son primitivas pequeñas; no requieren un framework para ser útiles.
-- **Restricción documentada por Goja:** una instancia de `goja.Runtime` debe usarse por una goroutine a la vez, y sus Promises/resolvers deben respetar la misma propiedad.
-- **Inferencia para Dou:** un owner explícito y una cola pequeña son suficientes para respetar Goja sin introducir una abstracción general de scheduler.
-- **Inferencia para Dou:** `runtime.New` debe retornar `error` para fallos esperables de inicialización; `panic` queda reservado para una invariante rota como `Unref` desbalanceado.
+- **Documented Go principle:** expected failures are handled explicitly as values.
+- **Documented Go principle:** goroutines, channels, mutexes, and interfaces are small primitives; they do not require a framework to be useful.
+- **Documented Goja constraint:** one `goja.Runtime` must not be used concurrently by multiple goroutines.
+- **Dou inference:** one explicit owner plus a small posting queue is sufficient; a general scheduler abstraction is unnecessary.
+- **Dou inference:** `Runtime.New` should return expected initialization failures as `error`; `panic` is correct for impossible internal states such as unbalanced `Unref`.
 
-### Desviaciones y justificación
+### Deviations and justification
 
-Ninguna.
+None.
 
 ---
 
-# 32. Definition of Done técnico
+## 31. Technical Definition of Done
 
 ```text
-[ ] package frontend importa esbuild; ningún otro package lo hace
-[ ] sólo se usa api.Transform
-[ ] JavaScript permanece en memoria
-[ ] Runtime depende directamente de Goja
-[ ] Runtime.New devuelve (*Runtime, error)
-[ ] existe un único goja.Runtime por Runtime
-[ ] existe un único owner lógico
-[ ] worker goroutines no manipulan Goja
-[ ] Post sólo encola y despierta
-[ ] mutex protege pending, no Goja
-[ ] callbacks se ejecutan sin mantener el mutex
-[ ] refs es owner-only
-[ ] unbalanced Unref es panic de invariante
-[ ] loop termina sólo con refs=0 y pending=0
-[ ] Promise settlement ocurre en el owner
-[ ] no existe segunda microtask queue
-[ ] console.log usa io.Writer
-[ ] errores de stdout no se ignoran
-[ ] errores host dentro de JS son excepciones JS
-[ ] CLI posee stderr
-[ ] CLI usa usage: dou run <file.ts>
-[ ] no existe Node/npm/tsc/esbuild executable requerido en runtime
-[ ] go test ./... pasa
-[ ] go test -race ./... pasa
-[ ] CGO_ENABLED=0 go build ./cmd/dou pasa
-[ ] no existen abstractions preventivas de engine/frontend/scheduler
-[ ] el diseño cumple docs/DESIGN-LAW.md
+[ ] internal/frontend is the only package importing esbuild
+[ ] only api.Transform is used
+[ ] generated JavaScript remains in memory
+[ ] Runtime depends directly on Goja
+[ ] Runtime.New returns (*Runtime, error)
+[ ] exactly one goja.Runtime exists per Runtime
+[ ] exactly one logical owner exists
+[ ] worker goroutines never manipulate Goja
+[ ] Post only queues and wakes
+[ ] mutex protects pending, not Goja
+[ ] callbacks execute without holding the mutex
+[ ] refs is owner-only
+[ ] unbalanced Unref is an invariant panic
+[ ] loop exits only with refs=0 and pending=0
+[ ] Promise settlement occurs on the owner
+[ ] no second microtask queue exists
+[ ] console.log uses io.Writer
+[ ] stdout errors are not ignored
+[ ] host errors inside JS become JavaScript exceptions
+[ ] CLI owns stderr
+[ ] usage is `dou run <file.ts>`
+[ ] Node/npm/tsc/esbuild executable are not runtime requirements
+[ ] `go test ./...` passes
+[ ] `go test -race ./...` passes
+[ ] `CGO_ENABLED=0 go build ./cmd/dou` passes
+[ ] no preventive engine/frontend/scheduler abstraction exists
+[ ] design complies with `docs/DESIGN-LAW.md`
 ```
 
-M0 queda preparado para que M1 agregue composición de programas sin convertir el núcleo actual en una plataforma genérica antes de necesitarla.
+M0 is intentionally small, but its ownership and error boundaries are complete enough for later milestones to build on without replacing the runtime core.
