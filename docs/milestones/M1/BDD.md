@@ -1,6 +1,6 @@
 # Dou — M1 BDD
 
-**Status:** Proposed for review  
+**Status:** Reviewed and accepted  
 **Milestone:** M1  
 **Capability:** Program composition through native modules  
 **Governed by:** [`../../DESIGN-LAW.md`](../../DESIGN-LAW.md)  
@@ -694,7 +694,7 @@ None.
 
 ## 7. BDD Definition of Done
 
-M1 behavior is accepted when this document has been reviewed and the following are agreed:
+M1 behavior has been reviewed and explicitly accepted:
 
 ```text
 [x] explicit relative ./foo.ts imports
@@ -702,8 +702,8 @@ M1 behavior is accepted when this document has been reviewed and the following a
 [x] export let / export var rejected
 [x] complete graph validation before execution
 [x] import cycles rejected
-[ ] all remaining BDD scenarios reviewed
-[ ] M1 BDD explicitly accepted
+[x] all remaining BDD scenarios reviewed
+[x] M1 BDD explicitly accepted
 ```
 
-Only after the BDD is explicitly accepted may `docs/milestones/M1/SDD.md` be created.
+M1 BDD is accepted. `docs/milestones/M1/SDD.md` may now be created and reviewed before implementation begins.
