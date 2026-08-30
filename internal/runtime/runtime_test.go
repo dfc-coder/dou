@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -50,23 +51,6 @@ func TestRunPropagatesUncaughtException(t *testing.T) {
 func TestRuntimeResolvesPromiseThroughPostedCompletion(t *testing.T) {
 	var stdout bytes.Buffer
 	r := New(&stdout)
-	r.Ref()
-
-	workerDone := make(chan struct{})
-	go func() {
-		defer close(workerDone)
-		result := "done"
-		r.Post(func(vm *goja.Runtime) error {
-			defer r.Unref()
-
-			resolve, ok := goja.AssertFunction(vm.Get("resolveExternal"))
-			if !ok {
-				t.Fatalf("resolveExternal is not callable")
-			}
-			_, err := resolve(goja.Undefined(), vm.ToValue(result))
-			return err
-		})
-	}()
 
 	source := []byte(`
 var resolveExternal;
@@ -78,10 +62,34 @@ promise.then(function(value) {
 });
 `)
 
+	// This task runs after the entry script on the owner. It takes the liveness
+	// reference before handing pure Go work to a worker goroutine.
+	r.Post(func(*goja.Runtime) error {
+		r.Ref()
+
+		go func() {
+			result := "done"
+
+			// The worker never touches the VM or a Goja value. It only posts the
+			// pure Go result back to the owner.
+			r.Post(func(vm *goja.Runtime) error {
+				defer r.Unref()
+
+				resolve, ok := goja.AssertFunction(vm.Get("resolveExternal"))
+				if !ok {
+					return errors.New("resolveExternal is not callable")
+				}
+				_, err := resolve(goja.Undefined(), vm.ToValue(result))
+				return err
+			})
+		}()
+
+		return nil
+	})
+
 	if err := r.Run("promise.ts", source); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	<-workerDone
 	if got := stdout.String(); got != "done\n" {
 		t.Fatalf("stdout = %q, want %q", got, "done\n")
 	}
