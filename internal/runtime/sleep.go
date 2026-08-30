@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"fmt"
 	"math"
 	"sync"
 	"time"
@@ -22,10 +23,10 @@ func newRunState() *runState {
 func (r *Runtime) installDou() error {
 	dou := r.vm.NewObject()
 	if err := dou.Set("sleep", r.sleep); err != nil {
-		return err
+		return fmt.Errorf("runtime: install dou.sleep: %w", err)
 	}
 	if err := r.vm.Set("dou", dou); err != nil {
-		return err
+		return fmt.Errorf("runtime: install dou: %w", err)
 	}
 	return nil
 }
@@ -73,6 +74,10 @@ func (r *Runtime) sleep(call goja.FunctionCall) goja.Value {
 }
 
 func (r *Runtime) sleepDuration(value goja.Value) (int64, bool) {
+	if _, object := value.(*goja.Object); object {
+		panic(r.vm.NewTypeError("dou.sleep: milliseconds must be a number"))
+	}
+
 	switch n := value.Export().(type) {
 	case int64:
 		if n <= 0 {
