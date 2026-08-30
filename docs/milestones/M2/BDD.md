@@ -1,6 +1,6 @@
 # Dou — M2 Behavior-Driven Design
 
-**Status:** Proposed for review  
+**Status:** Reviewed and accepted  
 **Milestone:** M2  
 **Objective:** First public async capability and lifecycle expansion  
 **Governed by:** [`../../DESIGN-LAW.md`](../../DESIGN-LAW.md) and [`../../THESIS.md`](../../THESIS.md)  
@@ -843,7 +843,7 @@ The behavioral design itself is complete when the objective checks below are sat
 [x] no speculative abstraction is required by the behavior
 [x] documented Go principles are separated from Dou design inference
 [x] the BDD answers "How would the creators of Go do it?"
-[ ] human review confirms that the BDD follows the Thesis and Design Law
+[x] human review confirms that the BDD follows the Thesis and Design Law
 ```
 
-No SDD or implementation begins until that final review confirms the BDD as a whole.
+The M2 BDD is reviewed and accepted. The SDD may now define the smallest implementation that satisfies this behavior.
