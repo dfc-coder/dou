@@ -1,6 +1,6 @@
 # Dou — M1 Software Design Document
 
-**Status:** Proposed for review  
+**Status:** Reviewed and accepted  
 **Milestone:** M1  
 **Capability:** Program composition through native modules  
 **Governed by:** [`../../DESIGN-LAW.md`](../../DESIGN-LAW.md)  
@@ -10,11 +10,13 @@
 
 ## 1. Purpose
 
-M1 must implement the accepted behavior:
+M1 implements the accepted behavior:
 
 > Dou can execute a TypeScript program composed of more than one module.
 
-The implementation must preserve the M0 runtime core:
+M1 adds one architectural responsibility to the M0 runtime: build a complete static module program before execution.
+
+It preserves the M0 core:
 
 ```text
 one Goja runtime
@@ -24,67 +26,45 @@ JavaScript kept in memory
 no Node/npm/tsc/esbuild executable dependency
 ```
 
-M1 adds one new architectural responsibility: build a complete static module program before execution.
-
-It does not add a package manager, Node resolution, CommonJS, bundling, live bindings, cycle semantics, or a second runtime.
+It does not add package management, Node resolution, CommonJS, bundling, live bindings, cycle semantics, or a second JavaScript runtime.
 
 ---
 
-## 2. Accepted behavioral constraints
+## 2. Fixed behavioral constraints
 
-The SDD treats these BDD decisions as fixed:
+The following BDD decisions are binding on this design:
 
 ```text
-module specifier        explicit relative path such as ./foo.ts
+module specifier        explicit relative path, for example ./foo.ts
 extension               explicit .ts
+imports                 static named imports, aliases, and side-effect imports
 exports                 named runtime exports only
 mutable exports         export let / export var rejected
 graph validation        complete before execution
-cycles                   rejected
+cycles                  rejected
 initialization          dependencies before importer
 initialization count    once per run
 entry command           dou run <file.ts>
 ```
 
-The SDD may choose implementation details, but it may not weaken these constraints.
+Also rejected in M1:
+
+```text
+default imports/default exports
+namespace imports
+re-exports
+dynamic import()
+top-level await
+bare imports
+absolute imports
+URL imports
+extension/index guessing
+path aliases/import maps
+```
 
 ---
 
-## 3. Current M0 baseline
-
-M0 currently follows:
-
-```text
-cmd/dou
-  ↓
-os.ReadFile
-  ↓
-frontend.Transform
-  ↓
-JavaScript []byte
-  ↓
-runtime.New
-  ↓
-runtime.Run
-  ↓
-owner loop
-  ↓
-Goja
-```
-
-Relevant current boundaries:
-
-```text
-internal/frontend   owns esbuild
-internal/runtime    owns Goja and the owner loop
-cmd/dou             owns process orchestration and stderr
-```
-
-M1 should preserve those boundaries instead of placing module logic inside the CLI or event loop.
-
----
-
-## 4. Proposed M1 architecture
+## 3. Architecture
 
 ```text
 main.ts
@@ -95,139 +75,71 @@ cmd/dou
   ▼
 module.Build(entry)
   │
-  ├── read TypeScript files
-  ├── frontend.Transform each file
-  ├── parse ESM JavaScript AST
-  ├── validate native M1 syntax
+  ├── read reachable .ts files
+  ├── frontend.Transform each file to ESM JavaScript
+  ├── parse JavaScript AST
+  ├── reject unsupported M1 module forms
   ├── resolve explicit relative .ts imports
-  ├── build dependency DAG
-  ├── reject cycles
-  ├── validate named links
-  ├── lower module syntax to Dou wrappers
-  └── produce Program
+  ├── build an acyclic dependency graph
+  ├── validate named imports against exports
+  ├── derive stable dependency-first order
+  └── lower module boundaries to private Dou wrappers
+  │
+  ▼
+module.Program
   │
   ▼
 runtime.Run(program)
   │
-  ├── compile every wrapper with Goja
-  ├── execute modules in dependency order
-  ├── store one export object per module
-  └── execute entry module last
+  ├── compile every wrapper before entering the owner loop
   │
+  │   all compilation succeeded
   ▼
 existing owner loop
+  │
+  ├── execute modules dependency-first
+  ├── keep one export value per module
+  └── execute the entry module last
   │
   ▼
 Goja
 ```
 
-There is one build path and one execution path.
+There is one build path and one Goja execution path.
 
 ---
 
-## 5. Repository structure
+## 4. Repository structure
 
-M1 adds one package because one new responsibility now exists:
+M1 introduces exactly one new architectural package:
 
 ```text
-dou/
-├── cmd/
-│   └── dou/
-│       ├── main.go
-│       └── main_test.go
-│
-├── internal/
-│   ├── frontend/
-│   │   ├── transform.go
-│   │   └── transform_test.go
-│   │
-│   ├── module/
-│   │   ├── program.go
-│   │   ├── build.go
-│   │   └── build_test.go
-│   │
-│   └── runtime/
-│       ├── runtime.go
-│       ├── loop.go
-│       ├── runtime_test.go
-│       └── loop_test.go
-│
-└── docs/
-    └── milestones/
-        └── M1/
-            ├── BDD.md
-            └── SDD.md
+internal/module/
+├── program.go
+├── build.go
+├── validate.go
+├── build_test.go
+└── unsupported_test.go
 ```
 
-No `resolver`, `linker`, `loader`, `compiler`, `scheduler`, or `registry` package is introduced in M1.
+Responsibilities remain:
 
-If `build.go` later becomes objectively difficult to read, file extraction may occur without creating new architectural layers.
+```text
+internal/frontend   TypeScript → ESM JavaScript lowering only
+internal/module     read, resolve, validate, order, and lower the module graph
+internal/runtime    compile wrappers and execute the completed Program on Goja
+cmd/dou             process orchestration and stderr
+```
+
+M1 does not introduce separate packages named `resolver`, `loader`, `linker`, `compiler`, `scheduler`, or `registry`.
 
 ---
 
-## 6. Package responsibility
+## 5. Program model
 
-### `internal/frontend`
-
-Owns only:
-
-```text
-TypeScript source
-    ↓
-esbuild Transform
-    ↓
-ESM JavaScript in memory
-```
-
-It does not resolve files or build the module graph.
-
-### `internal/module`
-
-Owns:
-
-```text
-filesystem module discovery
-native module syntax validation
-relative path resolution
-graph construction
-cycle detection
-named import/export validation
-module wrapper generation
-execution order
-```
-
-It does not touch Goja.
-
-### `internal/runtime`
-
-Owns:
-
-```text
-Goja compilation
-Goja execution
-module export objects
-single-owner execution
-console.log
-Post / Ref / Unref
-```
-
-It does not resolve module paths or inspect TypeScript imports.
-
-### `cmd/dou`
-
-Owns orchestration only.
-
----
-
-## 7. Program data model
-
-The module package returns a Goja-independent execution plan.
-
-Proposed minimal model:
+The completed graph is represented with ordinary Go values:
 
 ```go
-package module
-
 type Program struct {
     Modules []Module
 }
@@ -239,446 +151,9 @@ type Module struct {
 }
 ```
 
-Meaning:
+`Program.Modules` is already in dependency-first execution order.
 
-```text
-Program.Modules       dependency-first execution order
-Module.Path           normalized resolved file path
-Module.Code           JavaScript wrapper function in memory
-Module.Dependencies   indexes of import targets in Program.Modules
-```
-
-Every dependency index must point to an earlier module.
-
-That is a program invariant established by `Build`.
-
-No graph interfaces or runtime callbacks are stored in `Program`.
-
----
-
-## 8. Single build entry point
-
-The module package exposes one operation:
-
-```go
-func Build(entry string) (Program, error)
-```
-
-Conceptual CLI flow becomes:
-
-```go
-filename, err := parseArgs(args)
-if err != nil {
-    // stderr + status 1
-}
-
-program, err := module.Build(filename)
-if err != nil {
-    // stderr + status 1
-}
-
-rt, err := runtime.New(stdout)
-if err != nil {
-    // stderr + status 1
-}
-
-if err := rt.Run(program); err != nil {
-    // stderr + status 1
-}
-```
-
-The CLI no longer reads and transforms the entry file itself.
-
-That logic belongs to program construction once M1 exists.
-
----
-
-## 9. Frontend output for M1
-
-`frontend.Transform` remains the only TypeScript lowering function.
-
-M1 changes its output contract from "plain executable script" to "ESM JavaScript suitable for module analysis".
-
-Conceptually:
-
-```go
-api.Transform(string(source), api.TransformOptions{
-    Loader:      api.LoaderTS,
-    Sourcefile:  filename,
-    Target:      api.ES2015,
-    Platform:    api.PlatformNeutral,
-    Format:      api.FormatESModule,
-    TreeShaking: api.TreeShakingFalse,
-    TsconfigRaw: `{"compilerOptions":{"verbatimModuleSyntax":true}}`,
-    LogLevel:    api.LogLevelSilent,
-})
-```
-
-Important properties:
-
-```text
-TypeScript syntax       lowered
-runtime imports         preserved
-runtime exports         preserved
-type-only syntax        removed
-module syntax           still visible for Dou
-JavaScript              still in memory
-```
-
-`api.Build` remains prohibited.
-
-M1 does not use esbuild bundling, path resolution, plugins, metafiles, or output files.
-
-### Characterization gate
-
-Before graph implementation, tests must prove that the chosen Transform options preserve enough information to distinguish every accepted/rejected M1 form:
-
-```text
-named import
-named import alias
-side-effect import
-explicit relative specifier
-default export
-export let
-export var
-re-export
-namespace import
-dynamic import
-top-level await rejection
-```
-
-If esbuild output does not preserve enough information to enforce the BDD deterministically, implementation stops and this SDD must be revised.
-
-Dou must not guess by regex or depend on undocumented generated formatting.
-
----
-
-## 10. Why a JavaScript AST is needed
-
-After TypeScript lowering, Dou must understand only the JavaScript module boundary.
-
-It must not implement a TypeScript parser.
-
-Regex or hand-written string scanning is rejected because module keywords can appear in comments, strings, templates, nested expressions, and other lexical contexts.
-
-Go's standard library does not include an ECMAScript parser.
-
-Goja's parser is useful for executable JavaScript but does not provide the ESM import/export AST surface M1 needs.
-
-The proposed dependency is:
-
-```text
-github.com/tdewolff/parse/v2/js
-```
-
-Pinned during implementation to the reviewed v2.8.x release used by the branch.
-
-Why this dependency is bounded:
-
-```text
-it parses ECMAScript
-it exposes ImportStmt / ExportStmt AST nodes
-it does not resolve files
-it does not build the graph
-it does not execute code
-it does not define Dou module semantics
-```
-
-Only `internal/module` imports it.
-
-If a smaller existing dependency already in Dou can provide the same correct ESM AST before implementation begins, that alternative may replace it only if it reduces concepts rather than hiding them.
-
----
-
-## 11. Module analysis
-
-For every file:
-
-```text
-read .ts
-  ↓
-frontend.Transform
-  ↓
-parse ESM JavaScript AST
-  ↓
-collect imports
-collect exports
-collect top-level bindings
-validate M1 module forms
-```
-
-The analysis result is internal to the builder.
-
-Conceptually:
-
-```go
-type sourceModule struct {
-    path    string
-    ast     *js.AST
-    imports []importRef
-    exports map[string]exportRef
-}
-```
-
-This is not a public abstraction.
-
----
-
-## 12. Import forms
-
-M1 accepts exactly two runtime import shapes:
-
-```ts
-import { add, subtract as sub } from "./math.ts"
-import "./setup.ts"
-```
-
-The analyzer rejects:
-
-```ts
-import value from "./value.ts"
-import * as math from "./math.ts"
-import "package"
-import { x } from "/absolute/x.ts"
-import { x } from "./x"
-```
-
-`import type` does not create a runtime dependency after TypeScript lowering.
-
-Runtime imports are preserved by the frontend instead of being removed merely because a binding is unused.
-
----
-
-## 13. Export forms
-
-M1 exports values by explicit name.
-
-The accepted BDD forms include:
-
-```ts
-export const value = 42
-export function add(a: number, b: number) { return a + b }
-export class User {}
-```
-
-A local named export list may be supported when every exported local binding is an allowed stable runtime value:
-
-```ts
-const value = 42
-export { value }
-```
-
-Aliases remain named exports:
-
-```ts
-const value = 42
-export { value as answer }
-```
-
-The analyzer rejects:
-
-```ts
-export default 42
-export let value = 42
-export var value = 42
-export { value } from "./other.ts"
-export * from "./other.ts"
-```
-
-A local export that resolves to an imported binding is treated as a re-export and rejected in M1.
-
-### Export semantics
-
-M1 exports are values captured when module initialization completes.
-
-M1 does not implement ECMAScript live-binding semantics.
-
-This is why mutable exported bindings are outside the milestone.
-
----
-
-## 14. Path resolution
-
-Resolution uses the Go standard library only.
-
-A module specifier is valid only when:
-
-```text
-starts with ./ or ../
-ends with .ts
-is not an absolute path
-contains no URL scheme
-```
-
-Resolution:
-
-```go
-candidate := filepath.Join(filepath.Dir(importer), filepath.FromSlash(specifier))
-resolved, err := filepath.Abs(filepath.Clean(candidate))
-```
-
-The exact implementation may combine `Abs` and `Clean` differently, but the resulting identity must be a normalized absolute filesystem path.
-
-M1 does not call `filepath.EvalSymlinks`.
-
-Therefore symlink canonicalization is not part of module identity in M1.
-
-No project root, import map, package root, or search path exists.
-
----
-
-## 15. Graph construction
-
-The builder performs depth-first traversal from the entry module.
-
-Each normalized module path has one state:
-
-```text
-unseen
-visiting
-complete
-```
-
-Pseudoalgorithm:
-
-```text
-visit(module):
-    if state == visiting:
-        cycle error
-
-    if state == complete:
-        return
-
-    state = visiting
-
-    load + analyze module
-
-    for import in source order:
-        resolve target
-        visit(target)
-
-    state = complete
-    append module to execution order
-```
-
-Appending after dependencies gives dependency-first order directly.
-
-No generic graph library is needed.
-
-Complexity is:
-
-```text
-O(V + E)
-```
-
-where `V` is reachable modules and `E` is static runtime imports.
-
----
-
-## 16. Cycle errors
-
-When DFS reaches a `visiting` module, the builder reports the active stack slice that forms the cycle.
-
-Conceptually:
-
-```text
-module cycle: a.ts -> b.ts -> c.ts -> a.ts
-```
-
-The builder does not attempt strongly connected component execution or partial initialization.
-
-A cycle is a normal program error and returns `error`.
-
-It is not a panic.
-
----
-
-## 17. Link validation
-
-After the complete reachable graph is loaded and analyzed, Dou validates every named import against the target module export set.
-
-For:
-
-```ts
-import { subtract } from "./math.ts"
-```
-
-if `math.ts` does not export `subtract`, program construction fails before runtime creation.
-
-Conceptually:
-
-```text
-main.ts: import "subtract" from "./math.ts": named export not found
-```
-
-No module executes before this pass succeeds for the entire graph.
-
----
-
-## 18. Module lowering without CommonJS
-
-M1 does not lower modules to CommonJS.
-
-It lowers the accepted module AST into a private Dou wrapper.
-
-Input:
-
-```ts
-import { add as sum } from "./math.ts"
-
-export const answer = sum(20, 22)
-```
-
-Internal JavaScript representation:
-
-```js
-(function(__dou_imports) {
-  "use strict";
-
-  const sum = __dou_imports[0].add;
-
-  const answer = sum(20, 22);
-
-  return {
-    answer: answer
-  };
-})
-```
-
-Properties:
-
-```text
-no require
-no module.exports
-no exports global
-no Node globals
-no module resolution at execution time
-```
-
-The AST serializer is used for ordinary JavaScript statements.
-
-Dou itself generates only:
-
-```text
-import binding declarations
-wrapper boundary
-returned export object
-```
-
-It does not rewrite arbitrary JavaScript expressions.
-
----
-
-## 19. Dependency indexes
-
-Each wrapper accesses imports by integer position:
-
-```js
-__dou_imports[0]
-__dou_imports[1]
-```
-
-The corresponding `Module.Dependencies` contains indexes into `Program.Modules`.
+`Dependencies` stores indexes into that slice.
 
 Example:
 
@@ -691,30 +166,332 @@ Program.Modules
 main.Dependencies = [1, 0]
 ```
 
-At execution time the runtime provides:
+The runtime receives no module specifiers and performs no path lookup.
 
-```text
-__dou_imports[0] → exports of math.ts
-__dou_imports[1] → exports of shared.ts
-```
-
-Runtime does not receive source specifiers and performs no path lookup.
-
-Resolution is finished before execution.
+There is no second runtime module cache: graph construction already guarantees one module slot per module identity.
 
 ---
 
-## 20. Full compile before first side effect
+## 6. Single build entry point
 
-The BDD requires the complete known-invalid graph to fail before any module executes.
+The only module-build entry is:
 
-The module package validates and renders every wrapper before calling the runtime.
+```go
+func Build(entry string) (Program, error)
+```
 
-The runtime then performs one additional pre-execution pass:
+`Build` either returns a complete valid execution plan or an error.
+
+It does not return a partially usable graph.
+
+The CLI remains orchestration:
+
+```text
+parse args
+  ↓
+module.Build
+  ↓
+runtime.New
+  ↓
+runtime.Run
+  ↓
+exit status
+```
+
+---
+
+## 7. Frontend boundary
+
+`internal/frontend` continues to own esbuild and only esbuild.
+
+M1 uses `api.Transform`, never `api.Build`:
+
+```text
+TypeScript source
+      ↓
+esbuild Transform
+      ↓
+ESM JavaScript in memory
+```
+
+Transform options preserve runtime module syntax long enough for Dou to validate it:
+
+```text
+Loader                  TypeScript
+Format                  ESM
+Platform                neutral
+TreeShaking             false
+verbatimModuleSyntax    true
+```
+
+Characterization tests protect this boundary. They verify that runtime imports and export information remain detectable while type-only imports disappear.
+
+This matters because esbuild is a lowering dependency, not Dou's module system.
+
+---
+
+## 8. ECMAScript AST dependency
+
+M1 adds one direct dependency:
+
+```text
+github.com/tdewolff/parse/v2 v2.8.13
+```
+
+Its responsibility is intentionally narrow:
+
+```text
+ESM JavaScript
+     ↓
+ECMAScript AST
+```
+
+Dou uses the AST to identify import/export forms and uses the package's AST walker to detect unsupported expressions such as `dynamic import()`.
+
+`tdewolff/parse` does not own:
+
+```text
+module resolution
+graph identity
+cycle policy
+linking semantics
+execution order
+runtime execution
+```
+
+Those remain Dou decisions.
+
+The dependency is justified because it removes the need for a Dou-specific JavaScript lexer/parser or regex-based source rewriting.
+
+---
+
+## 9. Module identity and resolution
+
+M1 has one resolution rule.
+
+For an importer `/work/feature/service.ts` and specifier `../shared/value.ts`:
+
+```text
+filepath.Join(filepath.Dir(importer), filepath.FromSlash(specifier))
+      ↓
+filepath.Abs(candidate)
+```
+
+`filepath.Abs` already returns a cleaned absolute path, so M1 does not add a redundant `filepath.Clean` call.
+
+M1 deliberately does not call `filepath.EvalSymlinks`.
+
+Therefore module identity is lexical absolute-path identity, not physical inode identity.
+
+Examples that collapse to one identity:
+
+```text
+./lib/foo.ts
+./lib/../lib/foo.ts
+```
+
+A symlink alias may remain a distinct identity in M1. Solving physical filesystem identity is not required by the accepted behavior.
+
+Rejected specifiers:
+
+```text
+foo
+some-package
+/foo.ts
+http://...
+https://...
+./foo
+```
+
+Accepted native form:
+
+```text
+./foo.ts
+../shared/foo.ts
+```
+
+No probing or fallback search occurs.
+
+---
+
+## 10. Graph construction
+
+Graph construction is sequential DFS using ordinary Go state:
+
+```go
+map[string]visitState
+[]string // current DFS stack
+[]string // dependency-first result
+```
+
+States:
+
+```text
+unseen
+visiting
+complete
+```
+
+Rules:
+
+```text
+unseen   → visit dependencies
+visiting → cycle error
+complete → reuse existing module
+```
+
+A module is appended to the final order only after all of its dependencies are complete.
+
+This naturally produces dependency-first order.
+
+Sibling dependencies are visited in the order their static imports appear in the transformed source. The resulting order is stable and does not depend on Go map iteration.
+
+No new goroutines are introduced for M1 graph construction.
+
+---
+
+## 11. Cycle policy
+
+Any direct or indirect cycle is rejected during DFS.
+
+Example:
+
+```text
+a.ts → b.ts → c.ts → a.ts
+```
+
+returns an error identifying the cycle path.
+
+M1 does not attempt to classify cycles into valid and invalid subsets and does not implement partially initialized module records.
+
+---
+
+## 12. Import and export validation
+
+Accepted runtime exports are stable named bindings:
+
+```text
+const
+function
+class
+```
+
+Accepted runtime imports are:
+
+```ts
+import { value } from "./value.ts"
+import { value as local } from "./value.ts"
+import "./setup.ts"
+```
+
+Rejected forms include:
+
+```text
+default import/export
+namespace import
+re-export
+export let
+export var
+dynamic import()
+top-level await
+```
+
+Because esbuild may normalize source syntax while preserving semantics, Dou validates the resulting AST rather than assuming the original surface form survives byte-for-byte.
+
+For example, a mutable declaration followed by an export list is still rejected because Dou records whether the local binding came from `let` or `var`.
+
+Named imports are linked against the target module's named export set before any runtime is created.
+
+---
+
+## 13. Complete validation before execution
+
+The accepted behavior requires known-invalid programs to produce no partial side effects.
+
+The sequence is therefore:
+
+```text
+read complete reachable graph
+        ↓
+transform every module
+        ↓
+parse and validate every module
+        ↓
+resolve complete graph
+        ↓
+reject cycles
+        ↓
+validate named links
+        ↓
+render every wrapper
+        ↓
+return Program
+        ↓
+compile every wrapper
+        ↓
+ONLY THEN execute first module
+```
+
+A missing transitive dependency, syntax error, unsupported module form, bad named import, cycle, or wrapper compilation failure therefore prevents all module execution.
+
+---
+
+## 14. Private wrapper representation
+
+M1 does not lower modules to CommonJS and does not bundle the graph.
+
+Input:
+
+```ts
+import { add as sum } from "./math.ts"
+
+export const answer = sum(20, 22)
+```
+
+becomes conceptually:
+
+```js
+(function(__dou_imports) {
+  "use strict";
+
+  const sum = __dou_imports[0]["add"];
+
+  const answer = sum(20, 22);
+
+  return {
+    "answer": answer
+  };
+})
+```
+
+Properties:
+
+```text
+no require
+no module.exports
+no exports global
+no Node globals
+no runtime path resolution
+```
+
+The parser serializes ordinary JavaScript statements. Dou generates only the wrapper boundary, imported local bindings, and the returned export object.
+
+Exports are snapshots for M1, not ECMAScript live bindings. This is consistent with the accepted rejection of mutable exports.
+
+---
+
+## 15. Runtime execution
+
+The runtime has one execution method:
+
+```go
+func (r *Runtime) Run(program module.Program) error
+```
+
+Compilation happens before the owner loop:
 
 ```go
 compiled := make([]*goja.Program, len(program.Modules))
-
 for i, m := range program.Modules {
     p, err := goja.Compile(m.Path, string(m.Code), false)
     if err != nil {
@@ -724,65 +501,39 @@ for i, m := range program.Modules {
 }
 ```
 
-Only after every generated wrapper compiles successfully does execution begin.
+`goja.Compile` is runtime-independent, so it does not need to expand the Goja owner boundary.
 
-This prevents a generated-code compile failure in a later module from appearing after earlier module side effects.
+Only after all compilation succeeds does Dou enter the existing owner loop.
 
-`goja.MustCompile` is not used because compilation failure is represented as `error`.
-
----
-
-## 21. Runtime execution
-
-`Runtime.Run` becomes program-oriented:
-
-```go
-func (r *Runtime) Run(program module.Program) error
-```
-
-It still uses the existing owner loop:
-
-```go
-return r.loop.run(func(vm *goja.Runtime) error {
-    // compile all wrappers
-    // execute all wrappers dependency-first
-    return nil
-})
-```
-
-No second execution mechanism is introduced.
-
-Conceptual execution:
+Inside the owner:
 
 ```text
-compile every module
-       ↓
-exports := one slot per module
-       ↓
-for module in dependency-first order
-       ↓
-build __dou_imports from earlier export slots
-       ↓
+one export slot per Program module
+        ↓
+for modules in dependency-first order
+        ↓
+construct __dou_imports from previous export slots
+        ↓
 RunProgram(wrapper)
-       ↓
-assert wrapper function
-       ↓
-call wrapper on owner
-       ↓
-store returned export object
+        ↓
+call wrapper
+        ↓
+store returned export value
 ```
 
-Every Goja value stays on the owner.
+All `goja.Runtime`, `goja.Value`, JavaScript calls, and module execution remain owner-only.
+
+M1 introduces no parallel JavaScript execution and no second event loop.
 
 ---
 
-## 22. Initialize once
+## 16. Initialize once
 
-A normalized path is visited once during graph construction and occupies one slot in `Program.Modules`.
+A normalized absolute path is visited once during graph construction and occupies one `Program.Modules` slot.
 
 The runtime executes each slot exactly once.
 
-Shared dependency:
+For:
 
 ```text
     a.ts
@@ -794,258 +545,104 @@ shared.ts
     b.ts
 ```
 
-Execution contains one `shared.ts` module slot and one export object.
+`shared.ts` has one module slot, one execution, and one export value.
 
-There is no runtime module cache map because the program order already encodes unique module identity.
-
-This removes a second source of truth.
+No runtime cache map is needed because the completed Program already encodes uniqueness.
 
 ---
 
-## 23. Side-effect imports
-
-For:
-
-```ts
-import "./setup.ts"
-```
-
-`setup.ts` becomes a dependency edge but introduces no local binding in the wrapper.
-
-Because dependencies execute before importers, its initialization side effects happen before the importing module.
-
-No special side-effect execution path is needed.
-
----
-
-## 24. Errors
+## 17. Errors and invariants
 
 M1 preserves the Design Law error boundary:
 
 ```text
-expected Go/program failure  → error
-host failure inside JS       → JavaScript exception
-broken internal invariant    → panic
+expected host/build failure → error
+JavaScript failure          → JavaScript exception returned as error
+broken internal invariant   → panic
 ```
 
-Expected M1 errors include:
+Expected errors include:
 
 ```text
-missing module file
-invalid module specifier
-unsupported import form
-unsupported export form
-mutable export
-module parse failure
-module cycle
+missing file
+invalid TypeScript syntax
+unsupported module specifier
+unsupported import/export form
+dynamic import()
+top-level await
 missing named export
-wrapper compile failure
-wrapper execution failure
+cycle
+wrapper compile error
 ```
 
-They return `error` and reach stderr only through the CLI.
+Broken internal invariants include a `Program` containing a dependency index that does not point to an earlier module, or a generated wrapper that is not callable after successful compilation.
 
-Examples of internal invariants that may panic only if Dou itself is wrong:
-
-```text
-Module.Dependencies points forward instead of backward
-a runtime module executes twice despite a valid Program
-an internal export slot expected by a validated Program is missing
-```
-
-Prefer checking invariants during construction where possible so runtime panics remain exceptional.
+No global `recover` is added.
 
 ---
 
-## 25. M0 concurrency and lifecycle
-
-M1 adds no concurrency.
-
-Module graph construction occurs before runtime execution.
-
-Module execution occurs sequentially on the existing Goja owner.
-
-```text
-module.Build       ordinary Go work, no Goja
-runtime.Run        existing owner
-Post/Ref/Unref     unchanged
-```
-
-M1 does not use goroutines to parse, transform, or execute modules.
-
-Parallelizing independent modules is explicitly rejected for this milestone.
-
-Correctness and deterministic behavior come first.
-
----
-
-## 26. Dependency decision
-
-### Existing dependencies
-
-```text
-github.com/evanw/esbuild/pkg/api
-github.com/dop251/goja
-```
-
-### Proposed new dependency
-
-```text
-github.com/tdewolff/parse/v2
-```
-
-Purpose: parse the ESM JavaScript produced by esbuild into a real AST.
-
-It is justified because:
-
-```text
-stdlib has no ECMAScript parser
-Goja does not expose the ESM AST needed here
-regex/string scanning is not correct
-writing our own JavaScript lexer/parser is substantially more code and risk
-```
-
-It is not allowed to perform module resolution or become a runtime dependency model.
-
-The dependency is implementation support, not architecture.
-
----
-
-## 27. Alternatives rejected
-
-### A. esbuild Build + bundling
-
-Technically possible:
-
-```text
-entry.ts
-  ↓
-esbuild Build(bundle=true)
-  ↓
-one JavaScript bundle
-  ↓
-Goja
-```
-
-Rejected because:
-
-```text
-bundling is explicitly outside M1
-esbuild would own resolution semantics
-module identity/init-once would be hidden inside the bundler
-Dou could not validate its native rules independently
-M1 would stop proving Dou's module model
-```
-
-### B. Internal CommonJS lowering
-
-Technically possible:
-
-```text
-ESM TypeScript
-  ↓
-esbuild format=cjs
-  ↓
-require / exports / module
-  ↓
-custom require runtime
-```
-
-Rejected because it introduces CommonJS concepts into Dou's execution architecture and risks exposing or inheriting semantics M1 explicitly does not support.
-
-### C. Regex or hand-written source scanning
-
-Rejected because correctness would require gradually rebuilding a JavaScript lexer/parser.
-
-### D. A resolver interface
-
-Example rejected design:
-
-```go
-type Resolver interface {
-    Resolve(importer, specifier string) (string, error)
-}
-```
-
-M1 has exactly one resolution rule.
-
-There is no interchangeable behavior to abstract.
-
-### E. Parallel graph build or parallel execution
-
-Rejected because M1 has no measured performance problem that justifies additional concurrency and ownership complexity.
-
----
-
-## 28. Testing strategy
-
-Tests remain behavior-first.
+## 18. Testing strategy
 
 ### `internal/frontend`
 
-Characterization tests for:
+Characterization tests verify:
 
 ```text
-ESM imports preserved
-side-effect imports preserved
-named exports preserved
-type-only imports removed
-TypeScript syntax lowered
-default export remains detectable
-mutable exports remain detectable
-re-export remains detectable
+TypeScript syntax is lowered
+ESM runtime imports remain detectable
+side-effect imports remain detectable
+runtime export information remains detectable
+type-only imports disappear
+syntax errors retain source identity
 ```
 
 ### `internal/module`
 
-Unit/integration tests for:
+Tests verify:
 
 ```text
-explicit ./foo.ts resolution
-../ resolution relative to importer
-bare specifier rejection
-absolute import rejection
-missing module
-named imports
-import aliases
+explicit ./foo.ts
+nested ../ resolution relative to importer
+bare and absolute import rejection
+missing .ts rejection
+default import rejection
+named imports and aliases
 side-effect imports
 named const/function/class exports
 default export rejection
-export let rejection
-export var rejection
-re-export rejection
+export let/export var rejection
 namespace import rejection
+re-export rejection
+dynamic import rejection
+top-level await rejection
 missing named export
 shared module identity
-source-order dependency traversal
-direct cycle
-indirect cycle
-no partial build result on error
+stable source-order sibling traversal
+direct and indirect cycles
 wrapper generation
 ```
 
 ### `internal/runtime`
 
-Tests for:
+Tests verify:
 
 ```text
 all wrappers compile before execution
 modules execute dependency-first
-shared dependency executes once
-imports receive target export objects
-wrapper error propagates
-single owner remains intact
+imports receive dependency export values
+uncaught exceptions propagate
 console.log behavior remains intact
 Promise owner tests remain intact
+single owner remains intact
 ```
 
 ### `cmd/dou`
 
-End-to-end tests for all accepted BDD scenarios.
+End-to-end tests cover valid multi-module execution, initialization order, initialize-once behavior, and complete-graph failure without stdout.
 
 ### CI
 
-Existing checks remain mandatory:
+Mandatory checks remain:
 
 ```bash
 go test ./...
@@ -1053,51 +650,15 @@ go test -race ./...
 CGO_ENABLED=0 go build ./cmd/dou
 ```
 
-The self-contained smoke test must be expanded to a two-file TypeScript program while `PATH=/nonexistent`.
+The self-contained smoke test executes a two-file TypeScript program while `PATH=/nonexistent`.
 
 ---
 
-## 29. BDD-to-design traceability
-
-```text
-BDD explicit ./foo.ts
-  → filepath-based single resolver in module.Build
-
-BDD named exports only
-  → AST export validation + returned export object
-
-BDD reject export let/var
-  → top-level binding/export validation
-
-BDD validate complete graph first
-  → Build finishes before runtime.New + runtime precompiles all wrappers
-
-BDD reject cycles
-  → DFS visiting/complete state
-
-BDD dependency before importer
-  → DFS postorder Program.Modules
-
-BDD initialize once
-  → normalized path identity + one Program slot
-
-BDD missing named export before execution
-  → full link-validation pass
-
-BDD preserve M0 owner
-  → runtime.Run stays inside existing loop.run
-
-BDD no external JS tools
-  → Go APIs only; no subprocesses
-```
-
----
-
-## 30. How would the creators of Go do it?
+## 19. How would the creators of Go do it?
 
 ### Technically possible solution
 
-A conventional JavaScript runtime implementation could introduce:
+A general JavaScript runtime could introduce:
 
 ```text
 resolver interface
@@ -1113,18 +674,16 @@ bundler integration
 plugin hooks
 ```
 
-That is technically capable and extensible.
-
-It is not the M1 problem.
+That would be flexible, but M1 does not require it.
 
 ### Go-aligned solution
 
-The Go-aligned shape is a concrete dependency graph built from source using one resolution rule:
+The Go-aligned shape is a concrete dependency graph built from explicit source dependencies with one rule:
 
 ```text
-source declares dependencies explicitly
+source declares dependency
         ↓
-resolve each dependency one way
+resolve it one way
         ↓
 build complete acyclic graph
         ↓
@@ -1132,32 +691,34 @@ validate it
         ↓
 derive dependency-first order
         ↓
+compile all units
+        ↓
 execute each unit once
 ```
 
-The implementation uses ordinary Go data structures:
+The implementation relies on ordinary Go values and primitives:
 
 ```text
+filepath.Abs
 map[path]state
-slice for DFS stack
-slice for execution order
-filepath for resolution
-error for invalid programs
+DFS stack
+ordered slices
+error
 ```
 
 No framework is required.
 
 ### Dou decision
 
-Dou will build a static acyclic program in `internal/module`, then hand a completed execution plan to the existing runtime.
+Dou builds a static acyclic `module.Program`, then hands that complete execution plan to the existing runtime.
 
-The runtime will not resolve paths.
+The runtime does not resolve paths.
 
-The CLI will not understand imports.
+The CLI does not understand imports.
 
-Goja will not be asked to become a module resolver.
+Goja is not used as a module resolver.
 
-Each layer gets one concrete responsibility.
+Compilation remains outside the owner because it does not require a `goja.Runtime`; actual JavaScript values and execution remain inside the one existing owner.
 
 ### What we deliberately do NOT build
 
@@ -1171,10 +732,12 @@ CommonJS layer
 bundler
 live-binding engine
 cycle state machine
-parallel module execution
+parallel module loading
+parallel JavaScript execution
 package search paths
 configuration file
 plugin system
+symlink canonicalization
 ```
 
 ### Evidence
@@ -1185,100 +748,80 @@ plugin system
 - Go forbids direct and indirect import cycles.
 - Imported packages initialize before the importing package.
 - A package imported by multiple packages initializes once.
-- Go's tooling intentionally relies on conventions and source information instead of a general configurable build system.
+- Go tooling favors conventions and source-derived dependency information over a general configurable build framework.
 
 Primary references:
 
-- Go Language Specification — Import declarations and Program initialization: https://go.dev/ref/spec
+- Go Language Specification — Import declarations and program initialization: https://go.dev/ref/spec
 - About the go command — explicit dependencies and simplifying conventions: https://go.dev/doc/articles/go_command
 
 **Implementation evidence:**
 
-- esbuild Transform is explicitly an isolated single-file transformation API and supports ESM output without using Build/bundling: https://esbuild.github.io/api/#transform
-- `goja.Compile` produces a runtime-independent compiled program that can later run through `Runtime.RunProgram`.
-- `tdewolff/parse/v2/js` exposes an ECMAScript AST including import/export statements.
+- esbuild `Transform` is an isolated single-file lowering API and can preserve ESM output without using Build/bundling.
+- `goja.Compile` creates runtime-independent compiled programs that can later execute through `Runtime.RunProgram`.
+- `tdewolff/parse/v2/js` provides ECMAScript import/export AST nodes and an AST walker.
 
 **Inference for Dou:**
 
-A complete acyclic graph plus dependency-first order gives M1 the useful composition property without importing ESM's most complex runtime semantics.
+A complete acyclic graph plus dependency-first order gives M1 useful composition without importing full ESM runtime semantics.
 
 ### Deviations and justification
 
-One deliberate difference from Go packages is that a Dou M1 module is one `.ts` file instead of a directory/package containing multiple source files.
+One deliberate difference from Go packages is that a Dou M1 module is one `.ts` file rather than a directory/package composed of multiple source files.
 
 Reason:
 
 ```text
-M1 is proving TypeScript file composition
+M1 proves TypeScript file composition
 one file is already TypeScript's natural module unit
-adding package-directory semantics would introduce a second concept without solving an M1 requirement
+package-directory semantics would add a second concept without solving an M1 requirement
 ```
 
-No other deviation is proposed.
+No other deviation is accepted for M1.
 
 ---
 
-## 31. SDD review gates
-
-Before this SDD can be accepted, review must explicitly confirm:
+## 20. Accepted design gates
 
 ```text
-[ ] internal/module is the correct single new package
-[ ] module.Build(entry) is the correct single build entry point
-[ ] Transform → ESM AST → Dou wrapper is preferred over bundling/CommonJS
-[ ] tdewolff/parse is justified as the one new dependency
-[ ] normalized path identity uses Abs + Clean without EvalSymlinks
-[ ] Program.Modules dependency-first order is accepted
-[ ] integer dependency indexes are accepted
-[ ] export values are snapshots, not live bindings
-[ ] all wrappers compile before any wrapper executes
-[ ] runtime.Run(program) remains the one Goja execution path
-[ ] no new concurrency is introduced
-[ ] Design Law section is accepted
-[ ] M1 SDD explicitly accepted
+[x] internal/module is the single new architectural package
+[x] module.Build(entry) is the single build entry point
+[x] Transform → ESM AST → Dou wrapper
+[x] tdewolff/parse is the single new M1 parsing dependency
+[x] module identity uses filepath.Abs without EvalSymlinks
+[x] Program.Modules is dependency-first
+[x] sibling order follows source import order
+[x] dependencies are represented by integer indexes
+[x] export values are snapshots, not live bindings
+[x] all wrappers compile before any wrapper executes
+[x] compilation happens before entering the Goja owner loop
+[x] runtime.Run(program) remains the single Goja execution path
+[x] M1 introduces no new concurrency
+[x] the Design Law section is accepted
+[x] M1 SDD explicitly accepted
 ```
-
-No M1 production code should be implemented until these review gates are complete.
 
 ---
 
-## 32. Technical Definition of Done
+## 21. Implementation Definition of Done
 
-After SDD acceptance, M1 implementation is complete when:
+M1 implementation is complete when:
 
 ```text
-[ ] module.Build creates the full reachable graph before runtime creation
-[ ] only explicit relative .ts imports resolve
-[ ] imports resolve relative to the importing file
-[ ] no extension/index/package guessing exists
-[ ] named imports and aliases work
-[ ] side-effect imports work
-[ ] named exports work
-[ ] default exports fail
-[ ] export let/var fail
-[ ] namespace imports fail
-[ ] re-exports fail
-[ ] dynamic import fails
-[ ] top-level await fails
-[ ] cycles fail with a readable path
-[ ] missing named exports fail before execution
-[ ] all module wrappers are generated in memory
-[ ] no CommonJS runtime concepts are introduced
-[ ] no esbuild Build/bundling is used
-[ ] every wrapper compiles before first module execution
-[ ] dependencies execute before importers
+[ ] accepted BDD scenarios pass
+[ ] frontend characterization tests pass
+[ ] module graph tests pass
+[ ] unsupported M1 forms fail explicitly
+[ ] all known graph/build errors happen before execution
 [ ] shared dependencies execute once
-[ ] Runtime still has one Goja owner
-[ ] no worker goroutine touches Goja
-[ ] no new M1 concurrency exists
+[ ] stable dependency order is verified
+[ ] one Goja owner remains intact
 [ ] no generated JavaScript files are written
-[ ] no external JS executable is required
-[ ] M0 tests continue to pass
-[ ] M1 BDD scenarios are executable tests
+[ ] no Node/npm/tsc/esbuild executable is needed
 [ ] go test ./... passes
 [ ] go test -race ./... passes
 [ ] CGO_ENABLED=0 go build ./cmd/dou passes
-[ ] Design Law remains satisfied
+[ ] two-file PATH=/nonexistent smoke test passes
 ```
 
-M1 must stop there.
+No implementation shortcut may weaken the accepted BDD or this SDD.
