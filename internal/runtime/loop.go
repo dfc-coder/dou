@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"fmt"
 	"sync"
 
 	"github.com/dop251/goja"
@@ -15,7 +16,8 @@ type eventLoop struct {
 	pending []task
 	wake    chan struct{}
 
-	refs int
+	refs      int
+	unhandled []*goja.Promise
 }
 
 func newEventLoop(vm *goja.Runtime) *eventLoop {
@@ -67,14 +69,67 @@ func (l *eventLoop) hasPending() bool {
 	return has
 }
 
+func (l *eventLoop) trackPromiseRejection(p *goja.Promise, operation goja.PromiseRejectionOperation) {
+	switch operation {
+	case goja.PromiseRejectionReject:
+		for _, existing := range l.unhandled {
+			if existing == p {
+				return
+			}
+		}
+		l.unhandled = append(l.unhandled, p)
+	case goja.PromiseRejectionHandle:
+		for i, existing := range l.unhandled {
+			if existing == p {
+				copy(l.unhandled[i:], l.unhandled[i+1:])
+				l.unhandled[len(l.unhandled)-1] = nil
+				l.unhandled = l.unhandled[:len(l.unhandled)-1]
+				return
+			}
+		}
+	default:
+		panic(fmt.Sprintf("runtime: unknown promise rejection operation %d", operation))
+	}
+}
+
+func (l *eventLoop) unhandledPromiseError() error {
+	if len(l.unhandled) == 0 {
+		return nil
+	}
+	reason := l.unhandled[0].Result()
+	if reason == nil {
+		return fmt.Errorf("runtime: unhandled promise rejection")
+	}
+	return fmt.Errorf("runtime: unhandled promise rejection: %s", reason.String())
+}
+
+func (l *eventLoop) resetAfterFailure() {
+	l.mu.Lock()
+	l.pending = nil
+	l.mu.Unlock()
+	l.refs = 0
+	l.unhandled = nil
+
+	select {
+	case <-l.wake:
+	default:
+	}
+}
+
 func (l *eventLoop) run(entry task) error {
 	if err := entry(l.vm); err != nil {
+		return err
+	}
+	if err := l.unhandledPromiseError(); err != nil {
 		return err
 	}
 
 	for {
 		for _, fn := range l.takePending() {
 			if err := fn(l.vm); err != nil {
+				return err
+			}
+			if err := l.unhandledPromiseError(); err != nil {
 				return err
 			}
 		}
