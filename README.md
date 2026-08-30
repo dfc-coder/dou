@@ -11,17 +11,39 @@ It explores one question:
 
 Dou favors simplicity, explicitness, composition, small APIs, and one obvious native path.
 
-## Canonical design law
+## Canonical documentation
 
-[`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) is normative for Dou.
+Dou has one documentation hierarchy:
 
-Every BDD, SDD, ADR, API and architectural change must be evaluated against the question:
+```text
+docs/DESIGN-LAW.md
+      │
+      │ how we design
+      ▼
+docs/THESIS.md
+      │
+      │ what we build and the roadmap
+      ▼
+docs/milestones/Mx/BDD.md
+      │
+      │ behavior and acceptance criteria
+      ▼
+docs/milestones/Mx/SDD.md
+      │
+      │ approved technical design
+      ▼
+code + tests
+```
+
+[`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) is normative for **how** Dou is designed.
+
+[`docs/THESIS.md`](docs/THESIS.md) is canonical for **what** Dou is, what it is not, and the M0 → Mn roadmap.
+
+Every BDD and SDD must explicitly answer:
 
 > **¿Cómo lo harían los creadores de Go?**
 
-The question is a design filter, not an attribution. Dou distinguishes documented Go principles from our own engineering inferences, and any deliberate deviation must be justified explicitly.
-
-A design that does not apply the Design Law is not complete.
+A milestone is not ready for implementation until its BDD and SDD have been reviewed and accepted.
 
 ## Status
 
@@ -169,9 +191,10 @@ go build ./cmd/dou
 
 ## Design documents
 
-- [`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) — canonical design law; normative for all future design work.
-- [`docs/BDD-M0.md`](docs/BDD-M0.md) — executable behavior and acceptance criteria.
-- [`docs/SDD-M0.md`](docs/SDD-M0.md) — technical design and architectural decisions.
+- [`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) — canonical law for how Dou is designed.
+- [`docs/THESIS.md`](docs/THESIS.md) — canonical product/runtime thesis and roadmap.
+- [`docs/milestones/M0/BDD.md`](docs/milestones/M0/BDD.md) — M0 executable behavior and acceptance criteria.
+- [`docs/milestones/M0/SDD.md`](docs/milestones/M0/SDD.md) — M0 technical design and architectural decisions.
 
 ## North star
 
