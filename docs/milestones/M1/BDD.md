@@ -13,17 +13,9 @@ M1 must prove the next thesis statement:
 
 > Dou can execute a TypeScript program composed of more than one module.
 
-M1 is about **composition**, not package management and not Node compatibility.
+M1 is about **composition**, not package management, Node compatibility, or full ECMAScript module compatibility.
 
-The smallest useful program should become:
-
-```text
-main.ts
-  │
-  └── imports ./math.ts
-```
-
-For example:
+The smallest useful program is:
 
 ```ts
 // math.ts
@@ -51,13 +43,30 @@ must print:
 42
 ```
 
-M1 does not change the top-level command. Program composition must fit naturally behind the existing `dou run <file.ts>` path.
+M1 does not add a new top-level command. Program composition must remain behind the existing `dou run <file.ts>` path.
 
 ---
 
-## 2. Behavioral contract
+## 2. Accepted structural decisions
 
-M1 proposes one deliberately small native module model:
+The following decisions are closed for M1:
+
+```text
+relative module specifier     explicit, for example ./foo.ts
+file extension                explicit .ts required
+runtime exports               named exports only
+mutable exports               export let / export var rejected
+module graph validation       complete graph before execution
+cycles                        rejected
+```
+
+These decisions are no longer open design questions for M1.
+
+They define the native path that the remaining behavior must preserve.
+
+---
+
+## 3. Native M1 module contract
 
 ```text
 module unit             one local .ts file
@@ -68,11 +77,12 @@ runtime imports         named imports + explicit side-effect imports
 module identity         normalized resolved file path
 initialization          dependency before importer
 initialization count    once per dou run
-cycles                   rejected
+cycles                  rejected
 entrypoint               unchanged: dou run <file.ts>
+validation              entire graph before any module executes
 ```
 
-The following are deliberately outside the M1 native path:
+The following are deliberately outside M1:
 
 ```text
 bare package specifiers
@@ -88,17 +98,16 @@ path aliases
 import maps
 resolver plugins
 bundling
-re-exports
 default exports
 namespace imports
+re-exports
+export let
+export var
 dynamic import()
 top-level await
-mutable runtime exports
 package installation
 semantic TypeScript type checking
 ```
-
-This is a proposed contract and remains subject to human review before SDD work begins.
 
 ---
 
@@ -137,7 +146,7 @@ Scenario: Run two TypeScript modules
 
 ---
 
-# Feature 2 — Imports are explicit and relative
+# Feature 2 — Module paths are explicit and relative
 
 ```gherkin
 Feature: Explicit module paths
@@ -204,7 +213,7 @@ Scenario: Reject an absolute module path
 
 ---
 
-# Feature 3 — Named runtime exports
+# Feature 3 — Named runtime exports only
 
 ```gherkin
 Feature: Named exports
@@ -251,91 +260,74 @@ Scenario: Import an exported class
   Then "main.ts" can construct the imported class
 ```
 
-### Scenario: import with an alias
+### Scenario: alias a named import
 
 ```gherkin
-Scenario: Alias a named import
+Scenario: Import a named export with an alias
   Given "math.ts" exports a function named "add"
   And "main.ts" contains:
     """
     import { add as sum } from "./math.ts"
-    console.log(sum(1, 2))
+    console.log(sum(20, 22))
     """
   When I execute "dou run main.ts"
-  Then stdout is:
-    """
-    3
-    """
-```
-
-### Scenario: reject a missing export
-
-```gherkin
-Scenario: Import a name that the module does not export
-  Given "math.ts" exports only "add"
-  And "main.ts" imports "subtract" from "./math.ts"
-  When I execute "dou run main.ts"
-  Then the process exits with a non-zero status
-  And stderr identifies "subtract"
-  And stderr identifies "math.ts"
-  And the body of "main.ts" is not executed
-```
-
----
-
-# Feature 4 — Deliberately small export surface
-
-```gherkin
-Feature: Small native module surface
-  As a Dou maintainer
-  I want M1 to support only the minimum runtime export forms needed for useful composition
-  So that module semantics remain small and predictable
+  Then stdout is "42\n"
 ```
 
 ### Scenario: reject default export
 
 ```gherkin
-Scenario: Default export is outside M1
-  Given a module contains `export default ...`
-  When Dou resolves or transforms the M1 module graph
-  Then the program fails with a clear unsupported-feature error
+Scenario: Reject a default export
+  Given "value.ts" contains:
+    """
+    export default 42
+    """
+  When I execute "dou run value.ts"
+  Then the process exits with a non-zero status
+  And stderr explains that M1 supports named runtime exports only
 ```
 
-### Scenario: reject mutable runtime export
+### Scenario: reject mutable export let
 
 ```gherkin
-Scenario: Mutable exported binding is outside M1
-  Given a module contains `export let counter = 0`
-  When Dou resolves or transforms the M1 module graph
-  Then the program fails with a clear unsupported-feature error
+Scenario: Reject export let
+  Given "counter.ts" contains:
+    """
+    export let count = 0
+    """
+  When I execute "dou run counter.ts"
+  Then the process exits with a non-zero status
+  And stderr explains that mutable runtime exports are not supported in M1
 ```
 
-### Scenario: reject re-export
+### Scenario: reject mutable export var
 
 ```gherkin
-Scenario: Re-export is outside M1
-  Given a module contains `export { value } from "./other.ts"`
-  When Dou resolves or transforms the M1 module graph
-  Then the program fails with a clear unsupported-feature error
+Scenario: Reject export var
+  Given "counter.ts" contains:
+    """
+    export var count = 0
+    """
+  When I execute "dou run counter.ts"
+  Then the process exits with a non-zero status
+  And stderr explains that mutable runtime exports are not supported in M1
 ```
-
-M1's runtime module contract is intentionally centered on stable named values such as functions, classes, and constants. TypeScript-only declarations may still be erased by the frontend, but M1 does not add semantic type checking or a runtime type-export model.
 
 ---
 
-# Feature 5 — Explicit side-effect imports
+# Feature 4 — Side-effect imports remain explicit
 
 ```gherkin
-Feature: Side-effect module import
-  As a developer
-  I want to explicitly execute a module for initialization
-  So that side effects are visible in the dependency graph
+Feature: Side-effect imports
+  As a module author
+  I want to explicitly load a module for its initialization effects
+  So that initialization dependencies are visible
 ```
 
 ### Scenario: execute a side-effect module
 
 ```gherkin
-Scenario: Import a module only for its side effect
+Scenario: Import a module for side effects
   Given "setup.ts" contains:
     """
     console.log("setup")
@@ -353,23 +345,21 @@ Scenario: Import a module only for its side effect
     """
 ```
 
-A side-effect import must still use the same explicit relative `.ts` path rules as every other M1 import.
-
 ---
 
-# Feature 6 — Resolve the complete static graph before execution
+# Feature 5 — Build and validate the complete graph before execution
 
 ```gherkin
-Feature: Validate dependencies before running user code
-  As a developer
-  I want module graph failures reported before module bodies execute
-  So that a broken dependency does not leave a partially executed program
+Feature: Complete graph validation
+  As a Dou developer
+  I want the complete static module graph validated before execution
+  So that the program never starts with a known invalid dependency graph
 ```
 
-### Scenario: deep missing dependency prevents all execution
+### Scenario: missing transitive dependency prevents all execution
 
 ```gherkin
-Scenario: Missing transitive dependency fails before side effects
+Scenario: Fail before executing any module when a transitive dependency is missing
   Given "main.ts" imports "./a.ts"
   And "a.ts" contains:
     """
@@ -379,23 +369,96 @@ Scenario: Missing transitive dependency fails before side effects
   And "missing.ts" does not exist
   When I execute "dou run main.ts"
   Then the process exits with a non-zero status
-  And stdout is empty
-  And stderr identifies "a.ts"
   And stderr identifies "./missing.ts"
+  And stdout is empty
 ```
 
-### Scenario: invalid dependency syntax prevents all execution
+### Scenario: syntax failure in a transitive module prevents all execution
 
 ```gherkin
-Scenario: Syntax error in a transitive module fails before execution
-  Given the static module graph contains a TypeScript syntax error in "deep.ts"
+Scenario: Fail before executing any module when a transitive module has invalid TypeScript
+  Given "main.ts" imports "./a.ts"
+  And "a.ts" imports "./broken.ts"
+  And "broken.ts" contains invalid TypeScript syntax
+  When I execute "dou run main.ts"
+  Then the process exits with a non-zero status
+  And stderr identifies "broken.ts"
+  And stdout is empty
+```
+
+### Scenario: unsupported module syntax prevents all execution
+
+```gherkin
+Scenario: Reject an unsupported export form before execution
+  Given "main.ts" imports "./config.ts"
+  And "config.ts" contains an unsupported default export
   When I execute "dou run main.ts"
   Then the process exits with a non-zero status
   And stdout is empty
-  And stderr identifies "deep.ts"
 ```
 
-The complete static runtime dependency graph must therefore be resolvable and transformable before the first user module body begins execution.
+The M1 behavioral order is therefore:
+
+```text
+read graph
+   ↓
+resolve graph
+   ↓
+validate graph
+   ↓
+transform graph
+   ↓
+execute graph
+```
+
+No module may execute before graph validation and transformation succeed for the complete reachable graph.
+
+---
+
+# Feature 6 — Reject import cycles
+
+```gherkin
+Feature: Acyclic module graph
+  As a Dou developer
+  I want module import cycles rejected
+  So that module initialization always has one deterministic dependency order
+```
+
+### Scenario: reject a direct cycle
+
+```gherkin
+Scenario: Reject two modules that import each other
+  Given "a.ts" imports "./b.ts"
+  And "b.ts" imports "./a.ts"
+  When I execute "dou run a.ts"
+  Then the process exits with a non-zero status
+  And stderr reports a module cycle
+  And stderr identifies the cycle path
+  And stdout is empty
+```
+
+### Scenario: reject an indirect cycle
+
+```gherkin
+Scenario: Reject a transitive cycle
+  Given "main.ts" imports "./a.ts"
+  And "a.ts" imports "./b.ts"
+  And "b.ts" imports "./c.ts"
+  And "c.ts" imports "./a.ts"
+  When I execute "dou run main.ts"
+  Then the process exits with a non-zero status
+  And stderr reports the cycle:
+    """
+    a.ts -> b.ts -> c.ts -> a.ts
+    """
+  And stdout is empty
+```
+
+M1 does not attempt to classify some cycles as valid and others as invalid.
+
+The native rule is simpler:
+
+> A Dou M1 module graph must be acyclic.
 
 ---
 
@@ -403,478 +466,244 @@ The complete static runtime dependency graph must therefore be resolvable and tr
 
 ```gherkin
 Feature: Deterministic module initialization
-  As a developer
-  I want imported modules initialized before the code that imports them
+  As a Dou developer
+  I want dependencies initialized before the module that imports them
   So that execution order follows the dependency graph
 ```
 
-### Scenario: dependency runs before importer
+### Scenario: dependency executes before importer
 
 ```gherkin
-Scenario: Initialize dependency first
-  Given "dep.ts" contains `console.log("dep")`
-  And "main.ts" imports "./dep.ts" and then logs "main"
+Scenario: Initialize a dependency first
+  Given "dependency.ts" contains:
+    """
+    console.log("dependency")
+    export const value = 42
+    """
+  And "main.ts" contains:
+    """
+    import { value } from "./dependency.ts"
+    console.log("main", value)
+    """
   When I execute "dou run main.ts"
   Then stdout is:
     """
-    dep
-    main
+    dependency
+    main 42
     """
 ```
 
-### Scenario: nested dependencies run from leaves toward the entrypoint
+### Scenario: shared dependency initializes once
 
 ```gherkin
-Scenario: Initialize a dependency chain
-  Given "main.ts" imports "./a.ts"
-  And "a.ts" imports "./b.ts"
-  And each module logs its own name when initialized
-  When I execute "dou run main.ts"
-  Then stdout is:
-    """
-    b
-    a
-    main
-    """
-```
-
----
-
-# Feature 8 — A module initializes once
-
-```gherkin
-Feature: Single initialization per module
-  As a developer
-  I want one source module initialized once per program execution
-  So that shared dependencies do not repeat their side effects
-```
-
-### Scenario: diamond dependency executes shared module once
-
-```gherkin
-Scenario: Shared dependency is initialized once
-  Given "main.ts" imports "./left.ts" and "./right.ts"
-  And both "left.ts" and "right.ts" import "./shared.ts"
-  And "shared.ts" logs "shared" when initialized
+Scenario: Initialize one shared module once
+  Given "shared.ts" prints "shared" when initialized
+  And "a.ts" imports "./shared.ts"
+  And "b.ts" imports "./shared.ts"
+  And "main.ts" imports both "./a.ts" and "./b.ts"
   When I execute "dou run main.ts"
   Then "shared" appears exactly once in stdout
 ```
 
-### Scenario: normalized paths identify one module
-
-```gherkin
-Scenario: Equivalent normalized paths refer to one module
-  Given one importer references "./shared.ts"
-  And another importer references "./dir/../shared.ts"
-  When both imports resolve to the same normalized source file
-  Then that source module is initialized exactly once
-```
-
-M1 does not define symlink identity semantics. Filesystem symlink behavior is outside this milestone unless the SDD proves it must be specified for correctness.
+Module identity is based on the normalized resolved file path, so multiple imports that resolve to the same file refer to the same module instance within one run.
 
 ---
 
-# Feature 9 — Import cycles are rejected
+# Feature 8 — Import/export mismatches fail before execution
 
 ```gherkin
-Feature: Acyclic dependency graph
-  As a developer
-  I want module cycles rejected explicitly
-  So that initialization order remains simple and deterministic
+Feature: Module link validation
+  As a Dou developer
+  I want imports validated against exports before execution
+  So that missing names fail deterministically
 ```
 
-### Scenario: direct cycle
+### Scenario: import a missing named export
 
 ```gherkin
-Scenario: Reject a direct import cycle
-  Given "a.ts" imports "./b.ts"
-  And "b.ts" imports "./a.ts"
-  When I execute "dou run a.ts"
-  Then the process exits with a non-zero status
-  And stderr explains that an import cycle is not allowed
-  And stderr identifies the cycle path
-  And no module body is executed
-```
-
-### Scenario: indirect cycle
-
-```gherkin
-Scenario: Reject an indirect import cycle
-  Given "a.ts" imports "./b.ts"
-  And "b.ts" imports "./c.ts"
-  And "c.ts" imports "./a.ts"
-  When I execute "dou run a.ts"
-  Then the process exits with a non-zero status
-  And stderr identifies "a.ts", "b.ts", and "c.ts" as part of the cycle
-  And no module body is executed
-```
-
-M1 deliberately does not adopt JavaScript ESM cycle semantics.
-
----
-
-# Feature 10 — Module errors carry source context
-
-```gherkin
-Feature: Module diagnostics
-  As a developer
-  I want dependency failures to identify the relevant source files
-  So that module graph errors are actionable
-```
-
-### Scenario: missing module identifies importer and specifier
-
-```gherkin
-Scenario: Report a missing local module
-  Given "feature/service.ts" imports "../missing.ts"
-  And the referenced file does not exist
-  When I execute a program that reaches "feature/service.ts"
-  Then stderr identifies "feature/service.ts"
-  And stderr identifies "../missing.ts"
-```
-
-### Scenario: dependency runtime exception keeps dependency filename
-
-```gherkin
-Scenario: Report runtime exception from dependency
-  Given "dep.ts" contains `throw new Error("boom")`
-  And "main.ts" imports "./dep.ts"
+Scenario: Reject a missing named export
+  Given "math.ts" exports only "add"
+  And "main.ts" imports "subtract" from "./math.ts"
   When I execute "dou run main.ts"
   Then the process exits with a non-zero status
-  And stderr contains "boom"
-  And stderr identifies "dep.ts"
-```
-
-### Scenario: importer body does not run after dependency initialization failure
-
-```gherkin
-Scenario: Stop initialization after dependency failure
-  Given "dep.ts" throws during initialization
-  And "main.ts" imports "./dep.ts" and then logs "main"
-  When I execute "dou run main.ts"
-  Then stdout does not contain "main"
+  And stderr identifies "subtract"
+  And stderr identifies "math.ts"
+  And stdout is empty
 ```
 
 ---
 
-# Feature 11 — Static modules only
+# Feature 9 — M0 runtime guarantees remain intact
 
 ```gherkin
-Feature: Static dependency graph
+Feature: Preserve M0 runtime invariants
   As a Dou maintainer
-  I want M1 dependencies knowable before execution
-  So that the complete graph can be validated deterministically
+  I want modules to compose above the existing runtime core
+  So that M1 does not replace M0 ownership or execution rules
 ```
 
-### Scenario: reject dynamic import
+### Scenario: one Goja owner remains the execution boundary
 
 ```gherkin
-Scenario: Dynamic import is outside M1
-  Given "main.ts" contains `await import("./feature.ts")`
-  When Dou processes the module graph
-  Then the program fails with a clear unsupported-feature error
+Scenario: Execute all modules through the existing runtime owner
+  Given a valid multi-module program
+  When Dou executes the module graph
+  Then all Goja interaction remains serialized through the existing runtime owner
+  And M1 does not introduce a second JavaScript engine
+  And M1 does not introduce parallel JavaScript module execution
 ```
 
-### Scenario: reject top-level await
+### Scenario: no generated JavaScript files
 
 ```gherkin
-Scenario: Top-level await is outside M1
-  Given a module uses top-level await
-  When Dou processes the M1 program
-  Then the program fails with a clear unsupported-feature error
+Scenario: Keep transformed JavaScript in memory
+  Given a valid multi-module TypeScript program
+  When I execute "dou run main.ts"
+  Then the program executes successfully
+  And Dou does not write generated JavaScript files beside the TypeScript modules
 ```
-
-M1 does not introduce a second async model while its purpose is module composition.
 
 ---
 
-# Feature 12 — JavaScript remains an internal representation
+# Feature 10 — No external JavaScript toolchain becomes required
 
 ```gherkin
-Feature: In-memory module execution
+Feature: Self-contained module execution
   As a Dou user
-  I want module handling to remain inside Dou
-  So that generated JavaScript does not become part of my workflow
+  I want module composition inside the Dou binary
+  So that Node tooling does not become a runtime prerequisite
 ```
 
-### Scenario: do not create JavaScript module files
+### Scenario: run modules without Node tooling
 
 ```gherkin
-Scenario: Execute a multi-module program without generated files
-  Given "main.ts" imports several local TypeScript modules
-  When I execute "dou run main.ts"
-  Then the program executes without requiring precompiled JavaScript files
-  And Dou does not write generated JavaScript modules to disk
-  And Dou does not write a generated JavaScript bundle to disk
-```
-
-M1 may build an internal dependency graph and internal executable representations. That does not make bundling part of the user model.
-
----
-
-# Feature 13 — No external package system
-
-```gherkin
-Feature: Local composition without package management
-  As a Dou user
-  I want local modules to work without Node package infrastructure
-  So that M1 remains a runtime composition milestone
-```
-
-### Scenario: no package.json required
-
-```gherkin
-Scenario: Run modules without package metadata
-  Given a directory contains only local `.ts` files
-  And no `package.json` exists
-  When I execute "dou run main.ts"
-  Then local M1 imports can execute successfully
-```
-
-### Scenario: no node_modules lookup
-
-```gherkin
-Scenario: Do not search node_modules
-  Given "main.ts" imports the bare specifier "example"
-  And a matching package exists under "node_modules"
-  When I execute "dou run main.ts"
-  Then Dou still rejects the bare specifier
-  And Dou does not load the package from "node_modules"
-```
-
-### Scenario: no network module lookup
-
-```gherkin
-Scenario: Do not fetch a module
-  Given "main.ts" refers to an HTTP or HTTPS module URL
-  When I execute "dou run main.ts"
-  Then Dou rejects the module specifier
-  And no network lookup is required to resolve the program
+Scenario: Execute a multi-module program without external JavaScript tools
+  Given the Dou binary has been built
+  And Node.js is not available on PATH
+  And npm is not available on PATH
+  And tsc is not available on PATH
+  And an esbuild executable is not available on PATH
+  When I execute a valid multi-module program
+  Then the program executes successfully
 ```
 
 ---
 
-# Feature 14 — M0 single-file behavior remains unchanged
-
-```gherkin
-Feature: Preserve the M0 path
-  As an existing Dou user
-  I want a single-file program to continue to work
-  So that modules extend composition without creating a second execution path
-```
-
-### Scenario: run a file with no imports
-
-```gherkin
-Scenario: Execute an M0-style program under M1
-  Given "main.ts" contains no imports or exports
-  When I execute "dou run main.ts"
-  Then the program behaves the same as it did in M0
-```
-
-The entrypoint path remains:
+## 4. What M1 builds
 
 ```text
-dou run <file.ts>
-```
-
-M1 must not introduce a separate `dou module`, `dou package`, or `dou run-module` command.
-
----
-
-# Feature 15 — Module execution still respects the single Goja owner
-
-```gherkin
-Feature: Module execution uses the existing runtime ownership model
-  As the Dou runtime
-  I want every module body to execute through the same Goja owner
-  So that composition does not create a second VM ownership model
-```
-
-### Scenario: all modules execute on the runtime owner
-
-```gherkin
-Scenario: Execute the module graph through one owner
-  Given a program contains multiple TypeScript modules
-  When Dou initializes and executes those modules
-  Then all interactions with the program's Goja runtime occur through the same logical owner
-  And module loading does not create worker goroutines that access Goja directly
-```
-
-M1 is allowed to perform pure Go filesystem and graph work outside Goja only if the SDD can preserve the existing ownership law clearly. The observable contract is that module composition must not weaken M0's single-owner rule.
-
----
-
-## 18. What M1 DOES build
-
-```text
-native local TypeScript module composition
-static dependency graph
-explicit relative .ts import paths
-named runtime imports
-named stable runtime exports
-explicit side-effect imports
-nested local dependencies
-normalized module identity
-dependency-before-importer initialization
-initialize-once semantics
+static local TypeScript module graph
+explicit relative .ts resolution
+named runtime exports
+named imports and aliases
+side-effect imports
+full graph validation before execution
 cycle detection and rejection
-module-aware diagnostics
-pre-execution graph validation
-same dou run entrypoint
-same single Goja owner
+link validation for named imports
+module identity by normalized resolved path
+dependency-first initialization
+initialize-once behavior
+in-memory transformation and execution
 ```
 
----
-
-## 19. What M1 does NOT build
+## 5. What M1 deliberately does not build
 
 ```text
 Node resolution
 CommonJS
 node_modules
-package.json semantics
+package.json
 package manager
-remote modules
-URL modules
-import maps
-path aliases
+bare imports
 absolute imports
-extension guessing
-index file guessing
+URL imports
+extension inference
+index.ts inference
+path aliases
+import maps
+resolver plugins
+bundling
 default exports
 namespace imports
 re-exports
-mutable exported bindings
+mutable exports
+live-binding machinery
+cycle initialization semantics
 dynamic import()
 top-level await
-bundling as a user-visible feature
-multiple engines
-multiple Goja owners
-semantic TypeScript type checking
-public async host APIs
-filesystem API exposed to TypeScript
-HTTP/network APIs
+public async APIs
+parallel JavaScript modules
+second Goja runtime
+semantic TypeScript type checker
 ```
-
-These exclusions are part of the milestone boundary, not a claim that Dou can never support any of them.
 
 ---
 
-## 20. How would the creators of Go do it?
+## 6. How would the creators of Go do it?
 
-### Documented Go principles
+### Applicable principles
 
-The following are documented Go behaviors or design motivations relevant to M1:
+- Keep dependencies explicit in source.
+- Prefer one clear dependency model over multiple resolution paths.
+- Make initialization order deterministic.
+- Reject dependency cycles rather than adding machinery to support partially initialized dependency graphs.
+- Add only the mechanism required by the current capability.
+- Preserve simple package/runtime ownership boundaries.
 
-- Go programs are constructed from packages, and import declarations explicitly state dependency relationships. See the [Go specification — Import declarations](https://go.dev/ref/spec#Import_declarations).
-- Go's tooling was designed so dependencies can be determined from source rather than from a separate build script. See [About the go command](https://go.dev/doc/articles/go_command).
-- Imported packages are initialized before importing packages and are initialized only once. See the [Go specification — Program initialization and execution](https://go.dev/ref/spec#Program_initialization_and_execution).
-- Direct or indirect import cycles are illegal in Go. See the [Go specification — Import declarations](https://go.dev/ref/spec#Import_declarations).
-- Go projects organize code through packages with explicit import paths rather than hidden source discovery. See [How to Write Go Code](https://go.dev/doc/code) and [Organizing a Go module](https://go.dev/doc/modules/layout).
-- Expected failures should remain explicit error values rather than hidden control flow. See Rob Pike's [Errors are values](https://go.dev/blog/errors-are-values).
+### Application to M1 behavior
 
-### Design inference for Dou
+M1 uses explicit relative `.ts` paths and a static dependency graph that is completely known before execution.
 
-Dou is not Go and TypeScript files are not Go packages. The following are therefore design inferences, not claims about what the Go team would literally implement:
+The graph must be acyclic. Dependencies initialize before importers and each resolved module initializes once.
 
-1. **Dependencies should be visible in source.** M1 uses static imports only.
-2. **Resolution should have one obvious path.** A native M1 module is a relative explicit `.ts` file path.
-3. **The complete dependency graph should be known before user code runs.** Dou resolves and transforms the static graph before initialization.
-4. **Initialization should follow dependencies.** Dependencies initialize before importers.
-5. **A dependency should initialize once.** One normalized source identity corresponds to one module instance per `dou run`.
-6. **Cycles should fail rather than require sophisticated partial-initialization semantics.** M1 rejects import cycles.
-7. **Exports should be explicit.** M1 begins with named stable runtime exports rather than default exports, wildcard re-exports, or mutable live-binding semantics.
-8. **Package management is a separate problem.** Local composition does not require `package.json`, `node_modules`, a registry, or a resolver abstraction.
-9. **Composition must reuse the runtime already built.** Modules execute through the same Goja runtime and owner rather than introducing an alternative execution path.
+Exports are deliberately limited to stable named runtime bindings in M1. Mutable exported bindings are excluded so M1 does not need live-binding machinery.
 
-### Complexity we deliberately avoid
+The complete graph is validated before any module executes, preventing known graph failures from producing partial program side effects.
 
-M1 does not add:
+### Complexity we avoid
+
+M1 avoids:
 
 ```text
-ModuleResolver interface
-ResolverFactory
-plugin resolver chain
-Node compatibility layer
-package registry
-package manifest
-bundler pipeline
-ESM live-binding engine
-cycle-aware partial initialization
-second runtime owner
-second execution command
+Node-compatible resolution
+package lookup
+extension guessing
+resolver abstractions
+partial module initialization
+cycle semantics
+live bindings for mutable exports
+default export machinery
+bundling
+parallel module execution
 ```
 
-The milestone introduces only enough mechanism to turn a single-file runtime into a composable local-program runtime.
+### Evidence
+
+- **Documented Go principle:** Go source imports identify dependencies directly; imported packages are initialized before the importing package.
+- **Documented Go rule:** import cycles are not allowed.
+- **Design inference for Dou:** an acyclic static module graph gives Dou deterministic initialization without implementing full ESM cycle semantics.
+- **Design inference for Dou:** explicit `.ts` paths keep resolution visible and prevent package-resolution rules from entering M1.
+- **Design inference for Dou:** named immutable runtime exports are sufficient to prove useful composition before introducing live-binding semantics.
+- **Design inference for Dou:** validating the complete graph before execution keeps failures deterministic and avoids partial side effects from known-invalid programs.
 
 ### Deviations
 
-The main deliberate difference from Go is the unit of composition. Go composes packages, commonly backed by directories containing multiple files. M1 composes TypeScript **files** because Dou's existing source model is file-oriented and changing that unit would introduce a second problem unrelated to the milestone objective.
-
-This is an inference for Dou, not an attempt to reproduce Go packages literally.
+None.
 
 ---
 
-## 21. Questions that MUST be settled during BDD review
+## 7. BDD Definition of Done
 
-Before this BDD can move from `Proposed for review` to `Accepted`, human review must explicitly accept or change these behavioral decisions:
-
-```text
-[ ] modules are local .ts files
-[ ] native imports must be explicit relative paths ending in .ts
-[ ] only static imports belong to M1
-[ ] named imports are supported
-[ ] import aliases are supported
-[ ] explicit side-effect imports are supported
-[ ] default exports are excluded
-[ ] namespace imports are excluded
-[ ] re-exports are excluded
-[ ] runtime exported bindings are stable, not mutable live bindings
-[ ] complete static graph is validated before any module body executes
-[ ] dependencies initialize before importers
-[ ] each normalized module initializes once per dou run
-[ ] import cycles are rejected
-[ ] bare specifiers/node_modules/package.json are excluded
-[ ] dynamic import and top-level await are excluded
-[ ] single Goja owner remains unchanged
-```
-
-No SDD should be written until these behaviors are accepted or revised.
-
----
-
-## 22. Definition of Done for M1 behavior
-
-M1 behavior is complete when:
+M1 behavior is accepted when this document has been reviewed and the following are agreed:
 
 ```text
-[ ] dou run main.ts can execute a program with local module dependencies
-[ ] explicit relative .ts imports resolve relative to the importing file
-[ ] missing extensions are not guessed
-[ ] bare and absolute specifiers are rejected
-[ ] named function/const/class exports can be imported
-[ ] named imports may be aliased
-[ ] importing a missing export fails clearly
-[ ] explicit side-effect imports execute
-[ ] complete static graph failures occur before user module execution
-[ ] nested dependencies work
-[ ] dependencies initialize before importers
-[ ] one module initializes once per dou run
-[ ] equivalent normalized paths share module identity
-[ ] direct and indirect cycles are rejected with useful diagnostics
-[ ] dependency syntax errors preserve the dependency filename
-[ ] dependency runtime exceptions preserve the dependency filename
-[ ] dynamic import is outside M1
-[ ] top-level await is outside M1
-[ ] no generated JavaScript modules or bundle are required on disk
-[ ] no package.json is required
-[ ] node_modules is not searched
-[ ] no network lookup is required for module resolution
-[ ] M0 single-file behavior remains valid
-[ ] all Goja access still follows one owner
-[ ] no Node/CommonJS/package manager/resolver framework is introduced
-[ ] the M1 design remains consistent with DESIGN-LAW.md and THESIS.md
+[x] explicit relative ./foo.ts imports
+[x] named runtime exports only
+[x] export let / export var rejected
+[x] complete graph validation before execution
+[x] import cycles rejected
+[ ] all remaining BDD scenarios reviewed
+[ ] M1 BDD explicitly accepted
 ```
 
-M1 proves composition and nothing more.
+Only after the BDD is explicitly accepted may `docs/milestones/M1/SDD.md` be created.
