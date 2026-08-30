@@ -1,67 +1,67 @@
 # Dou Thesis
 
-**Estado:** Canonical  
-**Autoridad:** Define qué es Dou, qué no es y hacia dónde evoluciona  
-**Gobernado por:** [`DESIGN-LAW.md`](DESIGN-LAW.md)  
-**Principio:** One runtime. One way.
+**Status:** Canonical  
+**Authority:** Defines what Dou is, what it is not, and how it evolves  
+**Governed by:** [`DESIGN-LAW.md`](DESIGN-LAW.md)  
+**Principle:** One runtime. One way.
 
 > **TypeScript, with Go underneath.**
 
-## 1. Tesis
+## 1. Thesis
 
-Dou es un runtime **TypeScript-first**, escrito en Go, con **Goja como único engine JavaScript**, diseñado desde el comienzo con la filosofía de Go: simplicidad, explicitud, composición, ownership visible, APIs pequeñas y una ruta nativa obvia.
+Dou is a **TypeScript-first** runtime written in Go, with **Goja as its only JavaScript engine**, designed from the beginning around Go's philosophy: simplicity, explicitness, composition, visible ownership, small APIs, and one obvious native path.
 
-La pregunta fundacional es:
+The founding question is:
 
-> ¿Cómo sería un runtime TypeScript si su arquitectura se diseñara con la filosofía de Go desde el principio?
+> What would a TypeScript runtime look like if it were designed with Go's philosophy from the beginning?
 
-Dou no busca ser una reimplementación de Node, Deno, Bun o Bento. Puede estudiar sus mecanismos, pero sus decisiones deben volver a justificarse desde las necesidades de Dou y la Design Law.
+Dou is not trying to reimplement Node, Deno, Bun, or Bento. It may study their mechanisms, but every decision must be justified again from Dou's needs and the Design Law.
 
 > **Study mechanisms, not decisions.**
 
-## 2. Jerarquía documental
+## 2. Canonical documentation hierarchy
 
-La documentación canónica de Dou tiene una única jerarquía:
+Dou has one documentation hierarchy:
 
 ```text
 DESIGN-LAW.md
       │
-      │ cómo diseñamos
+      │ how we design
       ▼
 THESIS.md
       │
-      │ qué construimos y hacia dónde
+      │ what we build and where it is going
       ▼
 milestones/Mx/BDD.md
       │
-      │ comportamiento y criterios de aceptación
+      │ behavior and acceptance criteria
       ▼
 milestones/Mx/SDD.md
       │
-      │ diseño técnico aprobado
+      │ approved technical design
       ▼
-código + tests
+code + tests
 ```
 
-Reglas:
+Rules:
 
-1. `DESIGN-LAW.md` gobierna **cómo** se toman decisiones de diseño.
-2. `THESIS.md` gobierna **qué** producto/runtime estamos construyendo y el orden conceptual del roadmap.
-3. Cada milestone vive en su propio directorio y define su BDD y SDD.
-4. El BDD define el comportamiento antes de la implementación.
-5. El SDD define la solución técnica después de que el comportamiento está claro.
-6. El código implementa esos documentos; no redefine silenciosamente la arquitectura.
-7. Si un documento inferior contradice uno superior, la contradicción debe resolverse explícitamente antes de continuar.
+1. `DESIGN-LAW.md` governs **how** design decisions are made.
+2. `THESIS.md` governs **what** product/runtime we are building and the conceptual roadmap.
+3. Every milestone lives in its own directory and owns its BDD and SDD.
+4. The BDD defines behavior before implementation.
+5. The SDD defines the technical solution after behavior is clear.
+6. Code implements those documents; it does not silently redefine the architecture.
+7. If a lower-level document conflicts with a higher-level one, the conflict must be resolved explicitly before work continues.
 
-Un milestone no está listo para implementación hasta que su BDD y SDD hayan sido revisados y aceptados.
+A milestone is not ready for implementation until its BDD and SDD have been reviewed and accepted.
 
-## 3. Identidad de Dou
+## 3. Dou identity
 
-### 3.1 TypeScript es el modelo de programación
+### 3.1 TypeScript is the programming model
 
-El usuario programa en TypeScript.
+The user programs in TypeScript.
 
-JavaScript puede existir internamente como representación de ejecución, pero no es el modelo conceptual del producto.
+JavaScript may exist internally as an execution representation, but it is not Dou's conceptual programming model.
 
 ```text
 TypeScript source
@@ -75,33 +75,33 @@ Dou runtime
 Goja
 ```
 
-La existencia de JavaScript interno no convierte a Dou en un runtime JavaScript con una capa TypeScript encima.
+The existence of internal JavaScript does not make Dou a JavaScript runtime with a TypeScript layer on top.
 
-### 3.2 Go es implementación y restricción de diseño
+### 3.2 Go is both implementation and design constraint
 
-Go no es sólo el lenguaje en el que Dou está escrito.
+Go is not only the language Dou is written in.
 
-También condiciona cómo se diseña:
+It also constrains how Dou is designed:
 
-- composición antes que jerarquías;
-- dependencias explícitas;
-- errores como valores para fallos esperables;
-- `panic` reservado para invariantes rotas o bugs internos;
-- concurrencia con ownership comprensible;
-- biblioteca estándar antes que frameworks cuando sea suficiente;
-- interfaces sólo cuando una necesidad real demuestra comportamiento intercambiable;
-- pocas capas y pocos saltos de indirección;
-- una ruta obvia para cada capacidad nativa.
+- composition before hierarchies;
+- explicit dependencies;
+- errors as values for expected failures;
+- `panic` reserved for broken invariants or internal bugs;
+- concurrency with understandable ownership;
+- standard library before frameworks when sufficient;
+- interfaces only when a real need demonstrates interchangeable behavior;
+- few layers and few jumps of indirection;
+- one obvious path for every native capability.
 
-La aplicación concreta de estos principios está gobernada por `DESIGN-LAW.md`.
+The concrete application of these principles is governed by `DESIGN-LAW.md`.
 
-### 3.3 Goja es el único engine
+### 3.3 Goja is the only engine
 
-Dou utiliza Goja directamente.
+Dou uses Goja directly.
 
-No existe una abstracción de engine para preparar reemplazos hipotéticos.
+There is no engine abstraction built in preparation for hypothetical replacements.
 
-No existe:
+There is no:
 
 ```text
 Engine
@@ -111,9 +111,9 @@ BackendSelector
 GojaAdapter
 ```
 
-Si algún día apareciera una necesidad real de reemplazar el engine, esa necesidad deberá justificar por sí misma la abstracción.
+If a real need to replace the engine appears in the future, that need must justify the abstraction on its own.
 
-Hasta entonces:
+Until then:
 
 ```text
 Dou Runtime
@@ -121,45 +121,45 @@ Dou Runtime
 Goja
 ```
 
-### 3.4 Un owner por runtime
+### 3.4 One owner per runtime
 
-Una instancia de `goja.Runtime` no es goroutine-safe.
+A `goja.Runtime` instance is not goroutine-safe.
 
-Dou convierte esa restricción técnica en una regla arquitectónica explícita:
+Dou turns that technical constraint into an explicit architectural rule:
 
 ```text
-Go puede ser concurrente.
-Una instancia de Goja no.
-Todo acceso a Goja vuelve a un único owner.
+Go may be concurrent.
+One Goja instance may not.
+All access to Goja returns to a single owner.
 ```
 
-El trabajo Go concurrente puede ocurrir fuera del owner, pero los resultados que necesiten tocar JavaScript deben volver mediante la frontera del runtime.
+Concurrent Go work may happen outside the owner, but any result that needs to touch JavaScript must return through the runtime boundary.
 
-M0 ya establece las primitivas mínimas de ownership y liveness necesarias para que esta regla no tenga que reconstruirse más adelante.
+M0 establishes the minimum ownership and liveness primitives needed so this rule does not have to be rebuilt later.
 
-## 4. Frontend TypeScript
+## 4. TypeScript frontend
 
-### Hoy
+### Today
 
-M0 utiliza la API Go de esbuild únicamente como frontend de lowering:
+M0 uses esbuild's Go API only as a lowering frontend:
 
 ```text
 TypeScript
     ↓
 esbuild Transform Go API
     ↓
-JavaScript en memoria
+JavaScript in memory
     ↓
 Goja
 ```
 
-Esto hace que Dou sea **TypeScript-first**, pero todavía no TypeScript-native en el sentido fuerte.
+This makes Dou **TypeScript-first**, but not yet TypeScript-native in the stronger sense.
 
-M0 no promete semantic type checking equivalente a `tsc --noEmit`.
+M0 does not claim semantic type checking equivalent to `tsc --noEmit`.
 
-### Dirección objetivo
+### Target direction
 
-El objetivo es utilizar el frontend oficial de TypeScript escrito en Go cuando exponga una API pública, estable y embebible adecuada para Dou:
+The target is to use the official TypeScript frontend written in Go once it exposes a stable, public, embeddable API suitable for Dou:
 
 ```text
 TypeScript
@@ -172,34 +172,34 @@ internal execution representation
 Goja
 ```
 
-Dou no debe copiar, forkear ni internalizar el compilador de TypeScript sólo para adelantar esa transición.
+Dou must not copy, fork, or internalize the TypeScript compiler merely to accelerate that transition.
 
-La dependencia temporal de esbuild no debe convertirse accidentalmente en la arquitectura conceptual de Dou.
+The temporary dependency on esbuild must not accidentally become Dou's conceptual architecture.
 
-## 5. Qué Dou no es
+## 5. What Dou is not
 
-Dou no es, por defecto:
+Dou is not, by default:
 
-- un clon de Node.js;
-- un clon de Bun;
-- un clon de Deno;
+- a Node.js clone;
+- a Bun clone;
+- a Deno clone;
 - Bento v2;
-- una capa de compatibilidad CommonJS;
-- un package manager;
-- un bundler;
-- un framework de engines intercambiables;
-- un compilador TypeScript propio;
-- una colección de APIs agregadas por compatibilidad antes de existir una necesidad de Dou.
+- a CommonJS compatibility layer;
+- a package manager;
+- a bundler;
+- a framework for interchangeable engines;
+- its own TypeScript compiler;
+- a collection of compatibility APIs added before Dou has a concrete need for them.
 
-Compatibilidad externa puede convertirse en una feature futura si existe una necesidad real.
+External compatibility may become a future feature if a real need exists.
 
-No define la arquitectura nativa.
+It does not define the native architecture.
 
 > **Compatibility is a feature. It is not the architecture.**
 
-## 6. North star de experiencia
+## 6. Product north star
 
-La experiencia final debe sentirse pequeña y predecible:
+The eventual experience should feel small and predictable:
 
 ```bash
 dou run main.ts
@@ -208,106 +208,106 @@ dou build main.ts
 dou fmt
 ```
 
-Estos comandos son dirección de producto, no una promesa de que todos existan en los primeros milestones.
+These commands are product direction, not a promise that all of them exist in early milestones.
 
-Cada comando debe aparecer sólo cuando exista un comportamiento real que lo justifique.
+Each command should appear only when real behavior justifies it.
 
-## 7. Roadmap canónico
+## 7. Canonical roadmap
 
-El roadmap fija **capacidades conceptuales**, no implementaciones anticipadas.
+The roadmap fixes **conceptual capabilities**, not premature implementations.
 
-Cada milestone debe definir posteriormente su semántica exacta mediante BDD y SDD.
+Each milestone later defines its exact semantics through its BDD and SDD.
 
-### M0 — Ejecución TypeScript y núcleo del runtime
+### M0 — TypeScript execution and runtime core
 
-Objetivo:
+Conceptual objective:
 
-> Dou puede ejecutar un programa TypeScript de un archivo mediante un runtime Go autocontenido.
+> Dou can execute a single-file TypeScript program through a self-contained Go runtime.
 
-M0 establece:
+M0 establishes:
 
 - `dou run <file.ts>`;
-- TypeScript lowering en memoria;
-- Goja como único engine;
-- `console.log` mínimo;
-- errores explícitos;
-- un único owner de Goja;
-- `Post` como puente cross-goroutine;
-- `Ref`/`Unref` para liveness interno;
-- integración real con Promise settlement sobre el owner;
-- build Pure Go;
-- sin Node/npm/tsc/esbuild executable requeridos en runtime.
+- in-memory TypeScript lowering;
+- Goja as the only engine;
+- minimal `console.log`;
+- explicit error boundaries;
+- a single Goja owner;
+- `Post` as the cross-goroutine bridge;
+- `Ref`/`Unref` for internal liveness;
+- real Promise settlement on the owner;
+- Pure Go build;
+- no runtime dependency on Node/npm/tsc/an esbuild executable.
 
-M0 deliberadamente no incorpora módulos, package resolution, APIs públicas de I/O ni tooling adicional.
+M0 deliberately does not include modules, package resolution, public I/O APIs, or additional tooling.
 
-### M1 — Composición de programas: módulos
+### M1 — Program composition: modules
 
-Objetivo conceptual:
+Conceptual objective:
 
-> Dou puede ejecutar un programa TypeScript compuesto por más de un módulo.
+> Dou can execute a TypeScript program composed of more than one module.
 
-M1 introduce el **modelo nativo de módulos de Dou**.
+M1 introduces Dou's **native module model**.
 
-La tesis fija el problema a resolver, no todavía sus detalles de resolución.
+The thesis fixes the problem to solve, not the resolution details.
 
-BDD y SDD de M1 deberán decidir, bajo la Design Law:
+M1's BDD and SDD must decide, under the Design Law:
 
-- qué formas de import/export pertenecen al modelo nativo;
-- cómo se identifica y resuelve un módulo;
-- cuándo un módulo se carga y ejecuta;
-- cómo se reportan errores;
-- qué semánticas se excluyen deliberadamente.
+- which import/export forms belong to the native model;
+- how a module is identified and resolved;
+- when a module is loaded and executed;
+- how errors are reported;
+- which semantics are deliberately excluded.
 
-M1 no debe asumir automáticamente Node resolution, CommonJS, `node_modules`, `package.json`, aliases, extension guessing, bundling o una abstracción de resolver.
+M1 must not automatically assume Node resolution, CommonJS, `node_modules`, `package.json`, aliases, extension guessing, bundling, or a resolver abstraction.
 
-### M2 — Primera capacidad async pública y expansión del lifecycle
+### M2 — First public async capability and lifecycle expansion
 
-Objetivo conceptual:
+Conceptual objective:
 
-> Dou puede exponer una capacidad asíncrona real a TypeScript sin romper el modelo de ownership del runtime.
+> Dou can expose a real asynchronous capability to TypeScript without breaking the runtime ownership model.
 
-La planificación original situaba aquí gran parte de las bases de lifecycle/async.
+The original plan placed more of the lifecycle/async foundation here.
 
-Durante M0 se descubrió que el single-owner de Goja era una restricción fundacional, por lo que el owner loop, `Post` y el accounting mínimo `Ref`/`Unref` fueron adelantados a M0.
+During M0 we learned that Goja's single-owner rule is foundational, so the owner loop, `Post`, and minimum `Ref`/`Unref` accounting were moved into M0.
 
-Por eso M2 **no** reconstruirá un event loop desde cero.
+Therefore M2 does **not** rebuild an event loop from scratch.
 
-M2 utilizará la base ya existente para introducir la primera capacidad async pública y sólo ampliará el lifecycle cuando esa capacidad lo requiera.
+M2 uses the existing base to introduce the first public async capability and expands lifecycle only when that capability requires it.
 
-La API concreta se decide en su BDD/SDD; la tesis no la inventa anticipadamente.
+The exact API is decided in the M2 BDD/SDD; the thesis does not invent it in advance.
 
-### M3 — I/O fundamental
+### M3 — Fundamental I/O
 
-Objetivo conceptual:
+Conceptual objective:
 
-> Dou puede realizar I/O fundamental manteniendo una API pequeña, explícita y coherente con su runtime.
+> Dou can perform fundamental I/O while keeping the API small, explicit, and coherent with its runtime model.
 
-M3 amplía las capacidades útiles del runtime a partir del modelo async ya probado.
+M3 expands useful runtime capabilities on top of the async model already proven.
 
-El conjunto exacto de I/O, sus nombres y sus contratos no quedan congelados en esta tesis. Deben emerger de necesidades concretas y pasar por BDD/SDD y la Design Law.
+The exact I/O set, names, and contracts are not frozen in this thesis. They must emerge from concrete needs and pass through BDD/SDD and the Design Law.
 
-### M4+ — No congelado por anticipación
+### M4+ — Not frozen in advance
 
-La tesis deliberadamente no define una lista extensa de milestones hipotéticos.
+The thesis deliberately does not define a long list of speculative milestones.
 
-Después de M3, cada nuevo milestone debe responder a una necesidad real del producto y justificar por qué debe existir.
+After M3, every new milestone must answer a real product need and justify why it should exist.
 
-No se crea roadmap especulativo sólo para parecer completo.
+We do not create speculative roadmap detail merely to look complete.
 
-## 8. Cambio deliberado ocurrido en M0
+## 8. Deliberate roadmap change made during M0
 
-El roadmap original separaba de forma más estricta:
+The original roadmap separated the stages more strictly:
 
 ```text
 M0  TypeScript → Goja
-M1  módulos
+M1  modules
 M2  lifecycle / async
 M3  I/O
 ```
 
-La investigación de Goja mostró que ownership y retorno al owner son condiciones de corrección para cualquier futura integración async.
+Research into Goja showed that ownership and returning work to the owner are correctness conditions for any future async integration.
 
-Por eso M0 incorporó únicamente la infraestructura mínima necesaria:
+M0 therefore absorbed only the minimum required infrastructure:
 
 ```text
 single owner
@@ -316,15 +316,15 @@ Ref / Unref
 Promise owner-side settlement test
 ```
 
-Esto **no cambia M1**.
+This **does not change M1**.
 
-M1 sigue siendo composición mediante módulos.
+M1 remains program composition through modules.
 
-El cambio sólo significa que M2 parte de una base correcta en lugar de reemplazar el corazón del runtime.
+The change only means M2 starts from a correct base instead of replacing the runtime core.
 
-## 9. Disciplina de milestones
+## 9. Milestone discipline
 
-Cada milestone debe vivir en:
+Every milestone lives at:
 
 ```text
 docs/milestones/Mx/
@@ -332,55 +332,55 @@ docs/milestones/Mx/
 └── SDD.md
 ```
 
-El proceso obligatorio es:
+The mandatory process is:
 
 ```text
 THESIS
   ↓
-definir objetivo del milestone
+define milestone objective
   ↓
 BDD
   ↓
-validación humana
+human validation
   ↓
 SDD
   ↓
-validación humana
+human validation
   ↓
-implementación
+implementation
   ↓
 tests / CI
   ↓
-revisión
+review
   ↓
 merge
 ```
 
-Crear una rama o escribir código no sustituye la validación del diseño.
+Creating a branch or writing code does not replace design validation.
 
-La pregunta obligatoria en BDD y SDD es:
+The mandatory question in every BDD and SDD is:
 
-> **¿Cómo lo harían los creadores de Go?**
+> **How would the creators of Go do it?**
 
-La respuesta debe distinguir principios documentados de Go de las inferencias de diseño que Dou hace a partir de ellos.
+The answer must distinguish documented Go principles from Dou's design inferences.
 
-## 10. Criterio de evolución
+## 10. Evolution criterion
 
-Dou crece añadiendo la menor cantidad de mecanismo necesaria para adquirir una capacidad nueva completa.
+Dou grows by adding the least mechanism required to acquire one complete new capability.
 
-Antes de aceptar arquitectura nueva preguntamos:
+Before accepting new architecture, ask:
 
-> **¿Qué podemos eliminar y seguir resolviendo correctamente el problema?**
+> **What can we remove and still solve the problem correctly?**
 
-Si una feature requiere muchas capas para explicar una capacidad pequeña, el diseño debe volver a revisarse.
+If a small capability requires many layers to explain, the design must be reviewed again.
 
-La meta no es minimizar líneas a cualquier costo.
+The goal is not to minimize lines of code at any cost.
 
-La meta es minimizar **conceptos independientes que una persona necesita mantener en la cabeza para entender Dou**.
+The goal is to minimize the number of **independent concepts a developer must keep in mind to understand Dou**.
 
-## 11. Regla final
+## 11. Final rule
 
-Dou debe poder evolucionar sin perder su identidad:
+Dou must evolve without losing its identity:
 
 ```text
 TypeScript as the programming model
