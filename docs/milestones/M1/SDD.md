@@ -638,13 +638,14 @@ single owner remains intact
 
 ### `cmd/dou`
 
-End-to-end tests cover valid multi-module execution, initialization order, initialize-once behavior, and complete-graph failure without stdout.
+End-to-end tests cover valid multi-module execution, named import aliases, class exports, initialization order, initialize-once behavior, and complete-graph failure without stdout, including transitive TypeScript syntax failures.
 
 ### CI
 
-Mandatory checks remain:
+Mandatory checks are:
 
 ```bash
+test -z "$(gofmt -l .)"
 go test ./...
 go test -race ./...
 CGO_ENABLED=0 go build ./cmd/dou
@@ -805,23 +806,24 @@ No other deviation is accepted for M1.
 
 ## 21. Implementation Definition of Done
 
-M1 implementation is complete when:
+M1 implementation is complete:
 
 ```text
-[ ] accepted BDD scenarios pass
-[ ] frontend characterization tests pass
-[ ] module graph tests pass
-[ ] unsupported M1 forms fail explicitly
-[ ] all known graph/build errors happen before execution
-[ ] shared dependencies execute once
-[ ] stable dependency order is verified
-[ ] one Goja owner remains intact
-[ ] no generated JavaScript files are written
-[ ] no Node/npm/tsc/esbuild executable is needed
-[ ] go test ./... passes
-[ ] go test -race ./... passes
-[ ] CGO_ENABLED=0 go build ./cmd/dou passes
-[ ] two-file PATH=/nonexistent smoke test passes
+[x] accepted BDD scenarios pass
+[x] frontend characterization tests pass
+[x] module graph tests pass
+[x] unsupported M1 forms fail explicitly
+[x] all known graph/build errors happen before execution
+[x] shared dependencies execute once
+[x] stable dependency order is verified
+[x] one Goja owner remains intact
+[x] no generated JavaScript files are written
+[x] no Node/npm/tsc/esbuild executable is needed
+[x] gofmt check passes
+[x] go test ./... passes
+[x] go test -race ./... passes
+[x] CGO_ENABLED=0 go build ./cmd/dou passes
+[x] two-file PATH=/nonexistent smoke test passes
 ```
 
-No implementation shortcut may weaken the accepted BDD or this SDD.
+The implementation satisfies the accepted BDD and SDD without adding an alternate runtime or module path.
