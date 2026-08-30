@@ -151,6 +151,9 @@ func analyze(path string) (*sourceModule, error) {
 	if err != nil {
 		return nil, fmt.Errorf("module: parse %s: %w", path, err)
 	}
+	if err := validateModuleAST(path, ast); err != nil {
+		return nil, err
+	}
 
 	m := &sourceModule{
 		path:           path,
