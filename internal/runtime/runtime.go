@@ -16,15 +16,19 @@ type Runtime struct {
 }
 
 // New creates a ready-to-run Dou runtime.
-func New(stdout io.Writer) *Runtime {
+func New(stdout io.Writer) (*Runtime, error) {
 	vm := goja.New()
 	r := &Runtime{
 		vm:     vm,
 		stdout: stdout,
 	}
 	r.loop = newEventLoop(vm)
-	r.installConsole()
-	return r
+
+	if err := r.installConsole(); err != nil {
+		return nil, err
+	}
+
+	return r, nil
 }
 
 // Run executes JavaScript on the runtime owner and waits until the runtime is idle.
@@ -52,19 +56,26 @@ func (r *Runtime) Unref() {
 	r.loop.unref()
 }
 
-func (r *Runtime) installConsole() {
+func (r *Runtime) installConsole() error {
 	console := r.vm.NewObject()
-	if err := console.Set("log", func(call goja.FunctionCall) goja.Value {
-		parts := make([]string, len(call.Arguments))
-		for i, arg := range call.Arguments {
-			parts[i] = arg.String()
-		}
-		fmt.Fprintln(r.stdout, strings.Join(parts, " "))
-		return goja.Undefined()
-	}); err != nil {
-		panic(fmt.Errorf("runtime: install console.log: %w", err))
+	if err := console.Set("log", r.consoleLog); err != nil {
+		return fmt.Errorf("runtime: install console.log: %w", err)
 	}
 	if err := r.vm.Set("console", console); err != nil {
-		panic(fmt.Errorf("runtime: install console: %w", err))
+		return fmt.Errorf("runtime: install console: %w", err)
 	}
+	return nil
+}
+
+func (r *Runtime) consoleLog(call goja.FunctionCall) goja.Value {
+	parts := make([]string, len(call.Arguments))
+	for i, arg := range call.Arguments {
+		parts[i] = arg.String()
+	}
+
+	if _, err := fmt.Fprintln(r.stdout, strings.Join(parts, " ")); err != nil {
+		panic(r.vm.NewGoError(fmt.Errorf("console.log: %w", err)))
+	}
+
+	return goja.Undefined()
 }
