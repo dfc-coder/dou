@@ -35,7 +35,7 @@ type sourceModule struct {
 	dependencies   []string
 	exports        []exportRef
 	exportNames    map[string]struct{}
-	locals         map[string]struct{}
+	locals         map[string]bool // true means the local binding is mutable
 	importedLocals map[string]struct{}
 }
 
@@ -108,6 +108,7 @@ func (b *builder) visit(path string) error {
 	}
 	b.nodes[path] = node
 
+	// Imports are visited in source order, making sibling initialization stable.
 	for _, dependency := range node.dependencies {
 		if err := b.visit(dependency); err != nil {
 			return err
@@ -154,7 +155,7 @@ func analyze(path string) (*sourceModule, error) {
 	m := &sourceModule{
 		path:           path,
 		exportNames:    make(map[string]struct{}),
-		locals:         make(map[string]struct{}),
+		locals:         make(map[string]bool),
 		importedLocals: make(map[string]struct{}),
 	}
 	dependencySeen := make(map[string]struct{})
@@ -198,7 +199,7 @@ func analyze(path string) (*sourceModule, error) {
 
 		default:
 			m.body = append(m.body, statement)
-			collectLocalNames(statement, m.locals)
+			collectLocalBindings(statement, m.locals)
 		}
 	}
 
@@ -207,16 +208,25 @@ func analyze(path string) (*sourceModule, error) {
 			if alias.Binding == nil {
 				continue
 			}
+
 			local := string(alias.Binding)
 			if alias.Name != nil {
 				local = string(alias.Name)
 			}
 			exported := string(alias.Binding)
-			if _, imported := m.importedLocals[local]; imported {
-				return nil, fmt.Errorf("module: %s: re-export of imported binding %q is not supported in M1", path, local)
+
+			if exported == "default" {
+				return nil, fmt.Errorf("module: %s: default exports are not supported in M1", path)
 			}
-			if _, exists := m.locals[local]; !exists {
+			if _, imported := m.importedLocals[local]; imported {
+				return nil, fmt.Errorf("module: %s: re-exports are not supported in M1 (imported binding %q)", path, local)
+			}
+			mutable, exists := m.locals[local]
+			if !exists {
 				return nil, fmt.Errorf("module: %s: export %q refers to an unknown local binding", path, local)
+			}
+			if mutable {
+				return nil, fmt.Errorf("module: %s: mutable runtime exports are not supported in M1", path)
 			}
 			if err := m.addExport(exported, local); err != nil {
 				return nil, fmt.Errorf("module: %s: %w", path, err)
@@ -321,7 +331,7 @@ func (m *sourceModule) addExportDeclaration(decl js.IExpr) error {
 				return fmt.Errorf("exported const bindings must use simple names in M1")
 			}
 			name := string(v.Name())
-			m.locals[name] = struct{}{}
+			m.locals[name] = false
 			if err := m.addExport(name, name); err != nil {
 				return err
 			}
@@ -333,7 +343,7 @@ func (m *sourceModule) addExportDeclaration(decl js.IExpr) error {
 			return fmt.Errorf("exported functions must be named in M1")
 		}
 		name := string(n.Name.Name())
-		m.locals[name] = struct{}{}
+		m.locals[name] = false
 		return m.addExport(name, name)
 
 	case *js.ClassDecl:
@@ -341,7 +351,7 @@ func (m *sourceModule) addExportDeclaration(decl js.IExpr) error {
 			return fmt.Errorf("exported classes must be named in M1")
 		}
 		name := string(n.Name.Name())
-		m.locals[name] = struct{}{}
+		m.locals[name] = false
 		return m.addExport(name, name)
 	}
 	return fmt.Errorf("unsupported export declaration")
@@ -356,38 +366,42 @@ func (m *sourceModule) addExport(exported, local string) error {
 	return nil
 }
 
-func collectLocalNames(node js.INode, names map[string]struct{}) {
+func collectLocalBindings(node js.INode, locals map[string]bool) {
 	switch n := node.(type) {
 	case *js.VarDecl:
+		mutable := n.TokenType == js.LetToken || n.TokenType == js.VarToken
 		for _, item := range n.List {
-			collectBindingNames(item.Binding, names)
+			collectBindingNames(item.Binding, locals, mutable)
 		}
 	case *js.FuncDecl:
 		if n.Name != nil {
-			names[string(n.Name.Name())] = struct{}{}
+			locals[string(n.Name.Name())] = false
 		}
 	case *js.ClassDecl:
 		if n.Name != nil {
-			names[string(n.Name.Name())] = struct{}{}
+			locals[string(n.Name.Name())] = false
 		}
 	}
 }
 
-func collectBindingNames(binding js.IBinding, names map[string]struct{}) {
+func collectBindingNames(binding js.IBinding, locals map[string]bool, mutable bool) {
+	if binding == nil {
+		return
+	}
 	switch n := binding.(type) {
 	case *js.Var:
-		names[string(n.Name())] = struct{}{}
+		locals[string(n.Name())] = mutable
 	case *js.BindingArray:
 		for _, item := range n.List {
-			collectBindingNames(item.Binding, names)
+			collectBindingNames(item.Binding, locals, mutable)
 		}
-		collectBindingNames(n.Rest, names)
+		collectBindingNames(n.Rest, locals, mutable)
 	case *js.BindingObject:
 		for _, item := range n.List {
-			collectBindingNames(item.Value.Binding, names)
+			collectBindingNames(item.Value.Binding, locals, mutable)
 		}
 		if n.Rest != nil {
-			names[string(n.Rest.Name())] = struct{}{}
+			locals[string(n.Rest.Name())] = mutable
 		}
 	}
 }
