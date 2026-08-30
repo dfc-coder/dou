@@ -1,301 +1,301 @@
 # Dou Design Law
 
-**Estado:** Canonical  
-**Autoridad:** Normativa para todo diseño de Dou  
-**Aplica a:** BDD, SDD, ADR, APIs, runtime, tooling y cambios arquitectónicos  
-**Principio:** One runtime. One way.
+**Status:** Canonical  
+**Authority:** Normative for all Dou design work  
+**Applies to:** BDDs, SDDs, ADRs, APIs, runtime, tooling, and architectural changes  
+**Principle:** One runtime. One way.
 
-> Esta guía es ley de diseño para Dou. Un BDD o SDD que no la aplique explícitamente está incompleto.
+> This guide is design law for Dou. Any BDD or SDD that does not apply it explicitly is incomplete.
 
-## 1. Pregunta obligatoria
+## 1. Mandatory question
 
-Todo BDD y todo SDD de Dou DEBE responder de forma explícita:
+Every Dou BDD and SDD MUST explicitly answer:
 
-> **¿Cómo lo harían los creadores de Go?**
+> **How would the creators of Go do it?**
 
-La pregunta no es decorativa ni una apelación a autoridad. Es un filtro para forzar una solución simple, explícita, componible y fácil de razonar.
+This is not a decorative question or an appeal to authority. It is a design filter that forces us toward solutions that are simple, explicit, composable, and easy to reason about.
 
-La respuesta DEBE distinguir entre:
+The answer MUST distinguish between:
 
-1. **Principio documentado por Go**: comportamiento o filosofía respaldada por documentación, blog, talks o código oficial del proyecto Go.
-2. **Inferencia de diseño**: conclusión razonable aplicada a Dou a partir de esos principios.
+1. **Documented Go principle:** behavior or philosophy supported by official Go documentation, blog posts, talks, or source code.
+2. **Design inference:** a reasonable conclusion for Dou derived from those principles.
 
-Nunca se atribuirá a Rob Pike, Russ Cox, Ken Thompson, Robert Griesemer o al equipo de Go una decisión concreta que no hayan expresado.
+We must never attribute a concrete decision to Rob Pike, Russ Cox, Ken Thompson, Robert Griesemer, or the Go team unless they actually expressed it.
 
-## 2. Regla de decisión
+## 2. Decision rule
 
-Cuando existan varias soluciones técnicamente válidas, Dou prefiere en este orden:
+When several solutions are technically valid, Dou prefers, in this order:
 
 ```text
-solución más simple que resuelve el problema completo
+simplest solution that completely solves the problem
         ↓
-primitivas estándar de Go
+standard Go primitives
         ↓
-composición explícita
+explicit composition
         ↓
-abstracción sólo cuando la necesidad ya existe
+abstraction only after the need exists
         ↓
-una única ruta obvia
+one obvious path
 ```
 
-Si la solución técnicamente más flexible y la solución más coherente con la filosofía de Go difieren, se elige por defecto la segunda.
+If the most flexible technical solution and the solution most aligned with Go philosophy differ, Dou chooses the latter by default.
 
-Una desviación sólo se acepta si existe una razón concreta y medible: corrección, seguridad, compatibilidad imprescindible, rendimiento demostrado o una restricción externa real.
+A deviation is accepted only for a concrete, measurable reason: correctness, safety, required compatibility, demonstrated performance, or a real external constraint.
 
-## 3. Checklist obligatorio de diseño
+## 3. Mandatory design checklist
 
-Todo BDD/SDD DEBE contestar estas preguntas:
+Every BDD/SDD MUST answer:
 
-1. ¿Cuál es la solución más simple que resuelve el problema completo?
-2. ¿Podemos resolverlo directamente con Go o su biblioteca estándar?
-3. ¿La abstracción propuesta responde a una necesidad existente o a una posibilidad futura?
-4. ¿Existe una sola forma clara de hacer la operación?
-5. ¿Los errores esperables se representan como `error`?
-6. ¿`panic` queda reservado para invariantes rotas o bugs internos?
-7. ¿Las interfaces aparecen porque existe comportamiento intercambiable real?
-8. ¿Ownership, concurrencia y lifecycle son explícitos?
-9. ¿El estado y las dependencias son visibles?
-10. ¿Puede seguirse el flujo completo sin factories, managers, providers, registries o adapters innecesarios?
-11. ¿Estamos usando fortalezas naturales de Go en vez de copiar una arquitectura de Node, Bun, Bento u otro runtime?
-12. ¿Qué complejidad probablemente eliminaría un revisor del equipo de Go?
+1. What is the simplest solution that completely solves the problem?
+2. Can we solve it directly with Go or its standard library?
+3. Does the proposed abstraction answer a current need or a hypothetical future need?
+4. Is there one clear way to perform the operation?
+5. Are expected failures represented as `error`?
+6. Is `panic` reserved for broken invariants or internal bugs?
+7. Do interfaces exist because there is real interchangeable behavior?
+8. Are ownership, concurrency, and lifecycle explicit?
+9. Are state and dependencies visible?
+10. Can the main flow be followed without unnecessary factories, managers, providers, registries, or adapters?
+11. Are we using Go's natural strengths instead of copying the architecture of Node, Bun, Bento, or another runtime?
+12. What complexity would a Go team reviewer likely ask us to remove?
 
-## 4. Ley de simplicidad
+## 4. Law of simplicity
 
-Dou no introduce una abstracción para protegerse de un futuro hipotético.
+Dou does not introduce an abstraction to protect itself from a hypothetical future.
 
 ```text
-necesidad actual
+current need
     ↓
-solución concreta
+concrete solution
     ↓
-segunda necesidad real
+second real need
     ↓
-recién entonces evaluar abstracción
+only then evaluate abstraction
 ```
 
-Por defecto quedan rechazados:
+Rejected by default:
 
 ```text
-Factory sin múltiples construcciones reales
-Manager sin lifecycle real que administrar
-Provider como indirecta innecesaria
-Registry con una sola implementación
-Strategy con una sola estrategia
-Adapter alrededor de una dependencia que Dou eligió deliberadamente
-Interface definida por el consumidor antes de que exista sustitución real
+Factory with no real alternative constructions
+Manager with no real lifecycle to manage
+Provider used only as unnecessary indirection
+Registry with one implementation
+Strategy with one strategy
+Adapter around a dependency Dou deliberately chose
+Interface defined before real substitution exists
 ```
 
-Una interfaz pequeña puede ser correcta cuando surge naturalmente de composición, testabilidad o comportamiento realmente intercambiable. No se prohíben interfaces; se prohíben interfaces especulativas.
+A small interface can be correct when it naturally emerges from composition, testability, or genuinely interchangeable behavior. Interfaces are not forbidden; speculative interfaces are.
 
-## 5. Ley de errores
+## 5. Law of errors
 
-Dou clasifica fallos en tres categorías:
+Dou classifies failures into three categories:
 
 ```text
-fallo esperado de Go      → error
-fallo host dentro de JS   → JavaScript exception
-invariante interna rota   → panic
+expected Go failure      → error
+host failure inside JS   → JavaScript exception
+broken internal invariant→ panic
 ```
 
-Ejemplos:
+Examples:
 
 ```text
-archivo inexistente       → error
-TypeScript inválido       → error
-fallo de inicialización   → error
-throw new Error()         → excepción JavaScript propagada como error
-fallo de console.log      → excepción JavaScript
-Unref sin Ref             → panic
+missing file             → error
+invalid TypeScript       → error
+initialization failure   → error
+throw new Error()        → JavaScript exception propagated as error
+console.log write failure→ JavaScript exception
+Unref without Ref        → panic
 ```
 
-Reglas:
+Rules:
 
-- Nunca ignorar un `error` sin una razón explícita.
-- No usar `panic` como control de flujo normal.
-- No agregar un `recover` global que convierta bugs internos en errores ordinarios.
-- Una invariante rota debe fallar de forma visible.
+- Never ignore an `error` without an explicit reason.
+- Do not use `panic` for normal control flow.
+- Do not add a global `recover` that converts internal bugs into ordinary errors.
+- A broken invariant should fail visibly.
 
-## 6. Ley de concurrencia
+## 6. Law of concurrency
 
-La concurrencia debe tener ownership visible.
+Concurrency must have visible ownership.
 
-No basta con que el código sea race-free; debe poder explicarse quién posee cada recurso y dónde puede tocarse.
+It is not enough for code to be race-free; it must be possible to explain who owns each resource and where it may be touched.
 
-Para Goja en Dou:
+For Goja in Dou:
 
 ```text
-Go puede ser concurrente.
-Una instancia de Goja no.
-Dou serializa todo acceso a Goja mediante un único owner.
+Go may be concurrent.
+One Goja instance may not.
+Dou serializes all Goja access through a single owner.
 ```
 
-La concurrencia se diseña con primitivas pequeñas y responsabilidades explícitas. Channels, mutexes, goroutines y atomics se usan por una necesidad concreta, no como decoración arquitectónica.
+Concurrency is designed with small primitives and explicit responsibilities. Channels, mutexes, goroutines, and atomics are used for concrete needs, not as architectural decoration.
 
-## 7. Ley de dependencias
+## 7. Law of dependencies
 
-Las dependencias deben ser visibles y justificadas.
+Dependencies must be visible and justified.
 
-Antes de agregar una dependencia se pregunta:
+Before adding one, ask:
 
 ```text
-¿Go/stdlib ya resuelve esto suficientemente bien?
-¿La dependencia elimina más complejidad de la que introduce?
-¿Pasa a definir accidentalmente la arquitectura de Dou?
+Does Go/stdlib already solve this well enough?
+Does the dependency remove more complexity than it introduces?
+Could it accidentally become Dou's architecture?
 ```
 
-Una dependencia de implementación no debe convertirse automáticamente en el modelo conceptual de Dou.
+An implementation dependency must not automatically become Dou's conceptual model.
 
-Ejemplo de M0:
+M0 example:
 
 ```text
-esbuild = implementación temporal del lowering
-Goja    = engine deliberadamente elegido
-Dou     = dueño del runtime y su modelo
+esbuild = temporary lowering implementation
+Goja    = deliberately chosen engine
+Dou     = owner of the runtime and its model
 ```
 
-## 8. Ley de una sola ruta
+## 8. Law of one path
 
-Una feature nativa de Dou debe tener una forma preferida y obvia de uso.
+A native Dou feature should have one preferred and obvious way to use it.
 
-Antes de agregar una segunda ruta se debe demostrar que la primera no puede satisfacer un caso real importante.
+Before adding a second path, we must demonstrate that the first cannot satisfy an important real case.
 
-Compatibilidad externa puede existir, pero no debe definir la arquitectura nativa.
+External compatibility may exist, but it must not define the native architecture.
 
 > Compatibility is a feature. It is not the architecture.
 
-## 9. Ley de trazabilidad
+## 9. Law of traceability
 
-Una persona que conozca Go debe poder seguir el recorrido principal de una feature sin reconstruir un framework mental privado.
+A developer who knows Go should be able to follow the primary path of a feature without first reconstructing a private framework.
 
-El diseño debe favorecer:
+Design should favor:
 
-- nombres concretos;
+- concrete names;
 - early returns;
-- errores explícitos;
-- paquetes con una responsabilidad reconocible;
-- estado local cuando sea posible;
-- pocos saltos de indirección;
-- comentarios que expliquen por qué, no lo que el código ya dice.
+- explicit errors;
+- packages with recognizable responsibilities;
+- local state when possible;
+- few layers of indirection;
+- comments that explain why, not what the code already says.
 
-Si explicar el flujo exige primero explicar el framework que inventamos, el diseño necesita simplificarse.
+If explaining the flow requires explaining the framework we invented first, the design needs simplification.
 
-## 10. Regla especial para estudiar otros runtimes
+## 10. Rule for studying other runtimes
 
-Dou puede estudiar Bento, Node, Deno, Bun, Goja, QuickJS u otros proyectos para comprender mecanismos.
+Dou may study Bento, Node, Deno, Bun, Goja, QuickJS, and other projects to understand mechanisms.
 
-La pregunta correcta es:
+The correct question is:
 
-> ¿Qué problema resuelve este mecanismo?
+> What problem does this mechanism solve?
 
-No:
+Not:
 
-> ¿Cómo copiamos esta arquitectura?
+> How do we copy this architecture?
 
-Regla canónica:
+Canonical rule:
 
 > **Study mechanisms, not decisions.**
 
-Cada mecanismo adoptado debe volver a justificarse desde las necesidades de Dou y esta Design Law.
+Every adopted mechanism must be justified again from Dou's needs and this Design Law.
 
-## 11. Sección obligatoria en todo BDD
+## 11. Mandatory BDD section
 
-Todo BDD DEBE contener una sección con este formato mínimo:
-
-```markdown
-## ¿Cómo lo harían los creadores de Go?
-
-### Principios aplicables
-- ...
-
-### Aplicación a este comportamiento
-- ...
-
-### Complejidad que evitamos
-- ...
-
-### Desviaciones
-- Ninguna.
-```
-
-El BDD debe verificar no sólo que la feature funciona, sino también las propiedades observables que preservan el modelo simple: una única ruta, errores claros, ausencia de dependencias externas innecesarias y límites explícitos cuando correspondan.
-
-## 12. Sección obligatoria en todo SDD
-
-Todo SDD DEBE contener una sección con este formato mínimo:
+Every BDD MUST contain at least:
 
 ```markdown
-## ¿Cómo lo harían los creadores de Go?
+## How would the creators of Go do it?
 
-### Solución técnicamente posible
-...
+### Applicable principles
+- ...
 
-### Solución alineada con Go
-...
+### Application to this behavior
+- ...
 
-### Decisión de Dou
-...
+### Complexity we avoid
+- ...
 
-### Qué estamos deliberadamente NO construyendo
-...
-
-### Evidencia
-- Principio documentado: ...
-- Inferencia para Dou: ...
-
-### Desviaciones y justificación
-- Ninguna.
+### Deviations
+- None.
 ```
 
-El SDD debe mostrar explícitamente la diferencia entre lo que **podemos** construir y lo que **debemos** construir.
+A BDD must verify not only that a feature works, but also observable properties that preserve the simple model: one path, clear errors, no unnecessary external dependencies, and explicit boundaries where relevant.
 
-## 13. Regla de desviación
+## 12. Mandatory SDD section
 
-Una desviación de esta guía debe estar escrita en el mismo documento que propone el cambio.
+Every SDD MUST contain at least:
 
-Debe incluir:
+```markdown
+## How would the creators of Go do it?
+
+### Technically possible solution
+...
+
+### Go-aligned solution
+...
+
+### Dou decision
+...
+
+### What we are deliberately NOT building
+...
+
+### Evidence
+- Documented principle: ...
+- Dou inference: ...
+
+### Deviations and justification
+- None.
+```
+
+The SDD must explicitly show the difference between what we **can** build and what we **should** build.
+
+## 13. Deviation rule
+
+Any deviation from this guide must be documented in the same document that proposes it.
+
+It must include:
 
 ```text
-regla que se desvía
-razón concreta
-alternativa simple descartada
-costo de complejidad aceptado
-criterio que permitiría eliminar la desviación en el futuro
+rule being deviated from
+concrete reason
+simple alternative rejected
+complexity cost accepted
+criterion that would allow the deviation to be removed later
 ```
 
-"Por flexibilidad", "por si acaso", "para el futuro" o "porque otros runtimes lo hacen" no son justificaciones suficientes.
+"For flexibility," "just in case," "for the future," or "because other runtimes do it" are not sufficient justifications.
 
-## 14. Definition of Done de diseño
+## 14. Design Definition of Done
 
-Un diseño de Dou no está listo para implementación hasta cumplir:
+A Dou design is not ready for implementation until:
 
 ```text
-[ ] responde ¿Cómo lo harían los creadores de Go?
-[ ] distingue evidencia documentada de inferencia
-[ ] identifica la solución más simple completa
-[ ] justifica cada nueva abstracción
-[ ] justifica cada nueva dependencia
-[ ] define ownership y lifecycle si existe concurrencia
-[ ] define errores esperables vs invariantes
-[ ] mantiene una única ruta nativa preferida
-[ ] declara explícitamente qué NO construye
-[ ] documenta cualquier desviación
-[ ] el flujo principal puede explicarse de principio a fin
+[ ] answers: How would the creators of Go do it?
+[ ] distinguishes documented evidence from inference
+[ ] identifies the simplest complete solution
+[ ] justifies every new abstraction
+[ ] justifies every new dependency
+[ ] defines ownership and lifecycle when concurrency exists
+[ ] defines expected failures vs invariants
+[ ] preserves one preferred native path
+[ ] explicitly states what is NOT being built
+[ ] documents every deviation
+[ ] explains the main flow end-to-end
 ```
 
-## 15. Precedencia
+## 15. Precedence
 
-Esta Design Law tiene precedencia sobre decisiones accidentales de implementaciones anteriores.
+This Design Law takes precedence over accidental decisions in earlier implementations.
 
-Si un BDD, SDD, README, código existente o referencia externa contradice esta guía, la contradicción debe resolverse explícitamente antes de extender ese diseño.
+If a BDD, SDD, README, existing code, or external reference conflicts with this guide, the conflict must be resolved explicitly before extending that design.
 
-La guía no reemplaza evidencia técnica. La organiza.
+The law does not replace technical evidence. It organizes it.
 
-## 16. Regla final
+## 16. Final rule
 
-Antes de aprobar una nueva pieza de arquitectura de Dou, hacemos una última pregunta:
+Before approving a new piece of Dou architecture, ask one final question:
 
-> **¿Qué podemos eliminar y seguir resolviendo correctamente el problema?**
+> **What can we remove and still solve the problem correctly?**
 
-Si algo puede eliminarse sin perder capacidad requerida, debe existir una razón fuerte para conservarlo.
+If something can be removed without losing required capability, there must be a strong reason to keep it.
 
 **One runtime. One way.**
