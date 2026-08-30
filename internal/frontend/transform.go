@@ -7,14 +7,17 @@ import (
 	"github.com/evanw/esbuild/pkg/api"
 )
 
-// Transform lowers one TypeScript source file to JavaScript in memory.
+// Transform lowers one TypeScript source file to ESM JavaScript in memory.
 func Transform(filename string, source []byte) ([]byte, error) {
 	result := api.Transform(string(source), api.TransformOptions{
-		Loader:     api.LoaderTS,
-		Sourcefile: filename,
-		Target:     api.ES2015,
-		Platform:   api.PlatformNeutral,
-		LogLevel:   api.LogLevelSilent,
+		Loader:      api.LoaderTS,
+		Sourcefile:  filename,
+		Target:      api.ES2015,
+		Platform:    api.PlatformNeutral,
+		Format:      api.FormatESModule,
+		TreeShaking: api.TreeShakingFalse,
+		TsconfigRaw: `{"compilerOptions":{"verbatimModuleSyntax":true}}`,
+		LogLevel:    api.LogLevelSilent,
 	})
 
 	if len(result.Errors) > 0 {

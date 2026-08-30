@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/dfc-coder/dou/internal/module"
 	"github.com/dop251/goja"
 )
 
@@ -31,11 +32,48 @@ func New(stdout io.Writer) (*Runtime, error) {
 	return r, nil
 }
 
-// Run executes JavaScript on the runtime owner and waits until the runtime is idle.
-func (r *Runtime) Run(filename string, source []byte) error {
+// Run compiles the complete program before executing any module on the runtime owner.
+func (r *Runtime) Run(program module.Program) error {
+	compiled := make([]*goja.Program, len(program.Modules))
+	for i, m := range program.Modules {
+		p, err := goja.Compile(m.Path, string(m.Code), false)
+		if err != nil {
+			return fmt.Errorf("runtime: compile %s: %w", m.Path, err)
+		}
+		compiled[i] = p
+	}
+
 	return r.loop.run(func(vm *goja.Runtime) error {
-		_, err := vm.RunScript(filename, string(source))
-		return err
+		exports := make([]goja.Value, len(program.Modules))
+
+		for i, m := range program.Modules {
+			items := make([]interface{}, len(m.Dependencies))
+			for j, dependency := range m.Dependencies {
+				if dependency < 0 || dependency >= i {
+					panic(fmt.Sprintf("runtime: invalid dependency index %d for module %d", dependency, i))
+				}
+				items[j] = exports[dependency]
+			}
+
+			value, err := vm.RunProgram(compiled[i])
+			if err != nil {
+				return err
+			}
+			wrapper, ok := goja.AssertFunction(value)
+			if !ok {
+				panic(fmt.Sprintf("runtime: module wrapper %s is not callable", m.Path))
+			}
+
+			result, err := wrapper(goja.Undefined(), vm.NewArray(items...))
+			if err != nil {
+				return err
+			}
+			if goja.IsUndefined(result) || goja.IsNull(result) {
+				panic(fmt.Sprintf("runtime: module wrapper %s returned no exports object", m.Path))
+			}
+			exports[i] = result
+		}
+		return nil
 	})
 }
 

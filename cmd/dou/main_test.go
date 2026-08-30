@@ -27,6 +27,180 @@ func TestRunTypeScriptHelloWorld(t *testing.T) {
 	}
 }
 
+func TestRunTypeScriptModules(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "math.ts"), `
+export function add(a: number, b: number) {
+  return a + b
+}
+`)
+	filename := filepath.Join(dir, "main.ts")
+	writeFile(t, filename, `
+import { add } from "./math.ts"
+console.log(add(20, 22))
+`)
+
+	var stdout, stderr bytes.Buffer
+	status := run([]string{"run", filename}, &stdout, &stderr)
+
+	if status != 0 {
+		t.Fatalf("status = %d, stderr = %q", status, stderr.String())
+	}
+	if got := stdout.String(); got != "42\n" {
+		t.Fatalf("stdout = %q, want 42", got)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("stderr = %q, want empty", stderr.String())
+	}
+}
+
+func TestRunTypeScriptClassExport(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "math.ts"), `
+export class MathService {
+  static add(a: number, b: number): number {
+    return a + b
+  }
+}
+`)
+	filename := filepath.Join(dir, "main.ts")
+	writeFile(t, filename, `
+import { MathService } from "./math.ts"
+console.log(MathService.add(12, 23))
+`)
+
+	var stdout, stderr bytes.Buffer
+	status := run([]string{"run", filename}, &stdout, &stderr)
+	if status != 0 {
+		t.Fatalf("status = %d, stderr = %q", status, stderr.String())
+	}
+	if got := stdout.String(); got != "35\n" {
+		t.Fatalf("stdout = %q, want 35", got)
+	}
+}
+
+func TestRunTypeScriptNamedImportAlias(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "math.ts"), `export function add(a: number, b: number) { return a + b }`)
+	filename := filepath.Join(dir, "main.ts")
+	writeFile(t, filename, `import { add as sum } from "./math.ts"; console.log(sum(20, 22))`)
+
+	var stdout, stderr bytes.Buffer
+	status := run([]string{"run", filename}, &stdout, &stderr)
+	if status != 0 {
+		t.Fatalf("status = %d, stderr = %q", status, stderr.String())
+	}
+	if got := stdout.String(); got != "42\n" {
+		t.Fatalf("stdout = %q, want 42", got)
+	}
+}
+
+func TestRunInitializesDependenciesBeforeImporter(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "setup.ts"), `console.log("setup")`)
+	filename := filepath.Join(dir, "main.ts")
+	writeFile(t, filename, `import "./setup.ts"; console.log("main")`)
+
+	var stdout, stderr bytes.Buffer
+	status := run([]string{"run", filename}, &stdout, &stderr)
+	if status != 0 {
+		t.Fatalf("status = %d, stderr = %q", status, stderr.String())
+	}
+	if got := stdout.String(); got != "setup\nmain\n" {
+		t.Fatalf("stdout = %q", got)
+	}
+}
+
+func TestRunInitializesSharedDependencyOnce(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "shared.ts"), `console.log("shared"); export const value = 1`)
+	writeFile(t, filepath.Join(dir, "a.ts"), `import { value } from "./shared.ts"; export const a = value`)
+	writeFile(t, filepath.Join(dir, "b.ts"), `import { value } from "./shared.ts"; export const b = value`)
+	filename := filepath.Join(dir, "main.ts")
+	writeFile(t, filename, `import { a } from "./a.ts"; import { b } from "./b.ts"; console.log(a, b)`)
+
+	var stdout, stderr bytes.Buffer
+	status := run([]string{"run", filename}, &stdout, &stderr)
+	if status != 0 {
+		t.Fatalf("status = %d, stderr = %q", status, stderr.String())
+	}
+	if got := stdout.String(); got != "shared\n1 1\n" {
+		t.Fatalf("stdout = %q", got)
+	}
+}
+
+func TestRunValidatesCompleteModuleGraphBeforeExecution(t *testing.T) {
+	tests := []struct {
+		name      string
+		files     map[string]string
+		wantError string
+	}{
+		{
+			name: "missing transitive dependency",
+			files: map[string]string{
+				"main.ts": `import "./a.ts"; console.log("main")`,
+				"a.ts":    `console.log("a"); import "./missing.ts"`,
+			},
+			wantError: "missing.ts",
+		},
+		{
+			name: "transitive syntax error",
+			files: map[string]string{
+				"main.ts":   `import "./a.ts"; console.log("main")`,
+				"a.ts":      `console.log("a"); import "./broken.ts"`,
+				"broken.ts": `const =`,
+			},
+			wantError: "broken.ts",
+		},
+		{
+			name: "cycle",
+			files: map[string]string{
+				"main.ts": `import "./a.ts"; console.log("main")`,
+				"a.ts":    `console.log("a"); import "./b.ts"`,
+				"b.ts":    `import "./a.ts"`,
+			},
+			wantError: "module cycle",
+		},
+		{
+			name: "missing named export",
+			files: map[string]string{
+				"main.ts": `import { subtract } from "./math.ts"; console.log("main", subtract)`,
+				"math.ts": `console.log("math"); export const add = 1`,
+			},
+			wantError: "subtract",
+		},
+		{
+			name: "unsupported mutable export",
+			files: map[string]string{
+				"main.ts":  `import { value } from "./value.ts"; console.log(value)`,
+				"value.ts": `console.log("value"); export let value = 1`,
+			},
+			wantError: "mutable runtime exports",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, content := range tt.files {
+				writeFile(t, filepath.Join(dir, name), content)
+			}
+
+			var stdout, stderr bytes.Buffer
+			status := run([]string{"run", filepath.Join(dir, "main.ts")}, &stdout, &stderr)
+			if status == 0 {
+				t.Fatalf("status = 0, want failure")
+			}
+			if !strings.Contains(stderr.String(), tt.wantError) {
+				t.Fatalf("stderr = %q, want containing %q", stderr.String(), tt.wantError)
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("stdout = %q, want empty", stdout.String())
+			}
+		})
+	}
+}
+
 func TestRunDoesNotPromiseSemanticTypeChecking(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "main.ts")
 	writeFile(t, filename, `const age: number = "hello"; console.log(age)`)
@@ -147,6 +321,9 @@ func TestRunReturnsFailureOnRuntimeException(t *testing.T) {
 
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("MkdirAll() error = %v", err)
+	}
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
