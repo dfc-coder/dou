@@ -14,6 +14,7 @@ type Runtime struct {
 	vm     *goja.Runtime
 	loop   *eventLoop
 	stdout io.Writer
+	run    *runState
 }
 
 // New creates a ready-to-run Dou runtime.
@@ -24,8 +25,12 @@ func New(stdout io.Writer) (*Runtime, error) {
 		stdout: stdout,
 	}
 	r.loop = newEventLoop(vm)
+	vm.SetPromiseRejectionTracker(r.loop.trackPromiseRejection)
 
 	if err := r.installConsole(); err != nil {
+		return nil, err
+	}
+	if err := r.installDou(); err != nil {
 		return nil, err
 	}
 
@@ -43,7 +48,13 @@ func (r *Runtime) Run(program module.Program) error {
 		compiled[i] = p
 	}
 
-	return r.loop.run(func(vm *goja.Runtime) error {
+	if r.run != nil {
+		panic("runtime: Run called while another run is active")
+	}
+	state := newRunState()
+	r.run = state
+
+	err := r.loop.run(func(vm *goja.Runtime) error {
 		exports := make([]goja.Value, len(program.Modules))
 
 		for i, m := range program.Modules {
@@ -75,6 +86,17 @@ func (r *Runtime) Run(program module.Program) error {
 		}
 		return nil
 	})
+
+	if err != nil {
+		close(state.done)
+		state.workers.Wait()
+		r.loop.resetAfterFailure()
+	} else {
+		state.workers.Wait()
+		close(state.done)
+	}
+	r.run = nil
+	return err
 }
 
 // Post queues work from any goroutine for execution by the Goja owner.
