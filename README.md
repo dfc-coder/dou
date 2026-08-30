@@ -47,36 +47,58 @@ A milestone is not ready for implementation until its BDD and SDD have been revi
 
 ## Status
 
-M0 implements the first complete vertical slice:
+M1 adds static local TypeScript module composition on top of the M0 runtime core.
 
 ```text
-.ts
- ↓
-esbuild Transform (Go API)
- ↓
-JavaScript in memory
- ↓
-Dou owner loop
- ↓
-Goja
- ↓
-console.log
- ↓
-stdout
+main.ts
+  │
+  ├── import "./setup.ts"
+  └── import { add } from "./math.ts"
+             │
+             ▼
+      complete module graph
+             │
+             ▼
+       validate + order
+             │
+             ▼
+      compile all wrappers
+             │
+             ▼
+       Dou owner loop
+             │
+             ▼
+           Goja
 ```
 
-The temporary esbuild frontend makes M0 **TypeScript-first**, not yet TypeScript-native in the strong sense. The target architecture is to replace the lowering implementation with the official TypeScript frontend in Go once it exposes a stable embeddable API.
+The native M1 module path is deliberately small:
 
-JavaScript is an internal execution representation. It is not Dou's programming model.
+```text
+explicit relative .ts imports
+static graph
+named runtime exports
+acyclic dependencies
+dependency-first initialization
+one initialization per resolved module
+complete validation before execution
+```
 
-## Run
+JavaScript remains an internal execution representation. It is not Dou's programming model.
+
+## Run a multi-module program
 
 ```bash
 go build ./cmd/dou
 
+cat > math.ts <<'TS'
+export function add(a: number, b: number) {
+  return a + b
+}
+TS
+
 cat > main.ts <<'TS'
-const name: string = "world"
-console.log(`hello ${name}`)
+import { add } from "./math.ts"
+console.log(add(20, 22))
 TS
 
 ./dou run main.ts
@@ -85,12 +107,46 @@ TS
 Expected output:
 
 ```text
-hello world
+42
 ```
 
-## M0 concurrency foundation
+## Native module model
 
-A `goja.Runtime` has a single logical owner. Go work may run concurrently, but workers never call Goja directly.
+M1 supports:
+
+```ts
+import { value } from "./value.ts"
+import { value as local } from "./value.ts"
+import "./setup.ts"
+
+export const value = 42
+export function run() {}
+export class Service {}
+```
+
+M1 deliberately rejects:
+
+```text
+imports without an explicit .ts extension
+bare package imports
+absolute imports
+Node/node_modules/package.json resolution
+CommonJS
+default imports and exports
+namespace imports
+re-exports
+export let / export var
+dynamic import()
+top-level await
+module cycles
+bundling
+```
+
+The complete reachable graph is resolved, transformed, validated, and linked before any module executes. All generated wrappers are then compiled before the runtime owner executes the first module.
+
+## Runtime ownership
+
+A `goja.Runtime` has one logical owner. Go work may be concurrent, but workers never call Goja directly.
 
 ```text
 Go worker goroutine
@@ -107,7 +163,7 @@ Dou owner loop
     Goja VM
 ```
 
-The internal runtime provides three primitives:
+The internal runtime provides three lifecycle primitives established in M0:
 
 - `Ref`: keep the runtime alive while host work is outstanding;
 - `Post`: enqueue completion work for the Goja owner;
@@ -115,7 +171,7 @@ The internal runtime provides three primitives:
 
 Goja owns Promise job semantics. Dou does not implement a second microtask queue.
 
-M0 does **not** expose timers, filesystem, HTTP, networking, workers, or other public async APIs yet.
+M1 introduces no new concurrency and no parallel JavaScript module execution.
 
 ## TypeScript direction
 
@@ -124,7 +180,11 @@ Today:
 ```text
 TypeScript
  ↓
-esbuild lowering in Go
+esbuild Transform in Go
+ ↓
+ECMAScript AST for Dou module boundaries
+ ↓
+private in-memory Dou wrappers
  ↓
 Goja
 ```
@@ -137,10 +197,12 @@ TypeScript
 official TypeScript frontend in Go
 parse + check + emit
  ↓
+Dou runtime
+ ↓
 Goja
 ```
 
-Dou does not build its own TypeScript compiler and does not require Node.js, npm, or an external `tsc` to run M0 programs.
+The temporary esbuild frontend makes Dou **TypeScript-first**, not yet TypeScript-native in the strong sense. Dou does not build its own TypeScript compiler and does not require Node.js, npm, `tsc`, or an external esbuild executable at runtime.
 
 ## Go underneath
 
@@ -148,53 +210,57 @@ Go is both the implementation language and a design constraint:
 
 - one JavaScript engine: Goja;
 - one owner for each VM;
-- goroutines for concurrent host work;
-- explicit dependencies;
+- explicit source dependencies;
+- acyclic dependency order;
+- ordinary Go data structures for module graph construction;
+- explicit errors for expected failures;
 - small orthogonal APIs;
 - standard Go build and test tooling;
 - no CGO requirement;
-- no engine registry or backend selection layer.
+- no engine, resolver, loader, or module registry framework.
 
 ## Not Bento v2
 
-Bento is useful reference material for runtime mechanisms, especially host bridges and single-owner JavaScript execution.
+Bento and other runtimes are useful reference material for mechanisms.
 
-Dou does not use Bento as a roadmap. It does not inherit Node compatibility, CommonJS, engine abstraction, AOT, or module decisions just because Bento implements them.
+Dou does not inherit Node compatibility, CommonJS, engine abstraction, package resolution, or module semantics merely because another runtime implements them.
 
 > Study mechanisms, not decisions.
 
-## M0 boundaries
+## Current boundaries
 
-M0 intentionally contains no:
+Dou still intentionally contains no:
 
 - Node compatibility;
 - CommonJS;
 - package manager;
-- module resolver;
+- package resolution;
 - bundling;
 - public filesystem/network/HTTP APIs;
 - timers;
 - workers;
 - engine abstraction;
 - frontend registry;
-- semantic TypeScript type checking.
+- semantic TypeScript type checker.
 
-The absence of semantic type checking in M0 is deliberate: esbuild performs syntax transformation, not a `tsc --noEmit` equivalent.
+The absence of semantic type checking remains deliberate: esbuild performs TypeScript syntax lowering, not a `tsc --noEmit` equivalent.
 
 ## Verify
 
 ```bash
 go test ./...
 go test -race ./...
-go build ./cmd/dou
+CGO_ENABLED=0 go build ./cmd/dou
 ```
 
 ## Design documents
 
 - [`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) — canonical law for how Dou is designed.
 - [`docs/THESIS.md`](docs/THESIS.md) — canonical product/runtime thesis and roadmap.
-- [`docs/milestones/M0/BDD.md`](docs/milestones/M0/BDD.md) — M0 executable behavior and acceptance criteria.
-- [`docs/milestones/M0/SDD.md`](docs/milestones/M0/SDD.md) — M0 technical design and architectural decisions.
+- [`docs/milestones/M0/BDD.md`](docs/milestones/M0/BDD.md) — accepted M0 behavior.
+- [`docs/milestones/M0/SDD.md`](docs/milestones/M0/SDD.md) — M0 technical design.
+- [`docs/milestones/M1/BDD.md`](docs/milestones/M1/BDD.md) — accepted M1 module behavior.
+- [`docs/milestones/M1/SDD.md`](docs/milestones/M1/SDD.md) — accepted M1 technical design.
 
 ## North star
 
@@ -207,6 +273,6 @@ dou build main.ts
 dou fmt
 ```
 
-Those commands are direction, not all M0 features.
+Those commands are direction, not all current features.
 
 **One runtime. One way.**
