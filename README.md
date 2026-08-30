@@ -41,7 +41,7 @@ code + tests
 
 Every BDD and SDD must explicitly answer:
 
-> **¿Cómo lo harían los creadores de Go?**
+> **How would the creators of Go do it?**
 
 A milestone is not ready for implementation until its BDD and SDD have been reviewed and accepted.
 
