@@ -43,3 +43,16 @@ jobs:
           TS
           output=$(PATH=/nonexistent ./dou run "$RUNNER_TEMP/dou-smoke/main.ts")
           test "$output" = "hello world"
+      - name: Self-contained TypeScript async smoke test
+        run: |
+          mkdir -p "$RUNNER_TEMP/dou-async-smoke"
+          cat > "$RUNNER_TEMP/dou-async-smoke/main.ts" <<'TS'
+          async function main() {
+            console.log("before")
+            await dou.sleep(1)
+            console.log("after")
+          }
+          main()
+          TS
+          output=$(PATH=/nonexistent ./dou run "$RUNNER_TEMP/dou-async-smoke/main.ts")
+          test "$output" = $'before\nafter'
