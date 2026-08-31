@@ -30,6 +30,21 @@ main()
 }
 
 func TestDouSleepKeepsRuntimeAliveWhenPromiseIsIgnored(t *testing.T) {
+	r := newTestRuntime(t, &bytes.Buffer{})
+	started := time.Now()
+
+	if err := r.Run(singleModule("main.ts", `dou.sleep(30)`)); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if elapsed := time.Since(started); elapsed < 20*time.Millisecond {
+		t.Fatalf("Run returned after %v, want ignored sleep to keep runtime alive", elapsed)
+	}
+	if r.loop.refs != 0 {
+		t.Fatalf("refs = %d, want 0", r.loop.refs)
+	}
+}
+
+func TestDouSleepPositiveContinuationRuns(t *testing.T) {
 	var stdout bytes.Buffer
 	r := newTestRuntime(t, &stdout)
 
