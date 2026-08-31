@@ -47,7 +47,41 @@ A milestone is not ready for implementation until its BDD and SDD have been revi
 
 ## Status
 
-M1 adds static local TypeScript module composition on top of the M0 runtime core.
+M2 adds Dou's first public asynchronous host capability on top of the M0 runtime core and M1 module model:
+
+```ts
+async function main() {
+  console.log("before")
+  await dou.sleep(10)
+  console.log("after")
+}
+
+main()
+```
+
+The runtime path remains deliberately small:
+
+```text
+TypeScript
+   ↓
+dou.sleep(positive integer milliseconds)
+   ↓
+Goja Promise on the owner
+   ↓
+Ref
+   ↓
+Go time.Timer outside Goja
+   ↓
+Post
+   ↓
+resolve Promise on owner
+   ↓
+Unref
+```
+
+M2 does not add a second scheduler, event loop, Promise queue, callback-timer API, timer registry, or public cancellation system.
+
+M1 provides static local TypeScript module composition:
 
 ```text
 main.ts
@@ -71,7 +105,7 @@ main.ts
            Goja
 ```
 
-The native M1 module path is deliberately small:
+The native module path remains:
 
 ```text
 explicit relative .ts imports
@@ -84,6 +118,35 @@ complete validation before execution
 ```
 
 JavaScript remains an internal execution representation. It is not Dou's programming model.
+
+## Run an asynchronous TypeScript program
+
+```bash
+go build ./cmd/dou
+
+cat > main.ts <<'TS'
+async function main() {
+  console.log("before")
+  await dou.sleep(10)
+  console.log("after")
+}
+
+main()
+TS
+
+./dou run main.ts
+```
+
+Expected output:
+
+```text
+before
+after
+```
+
+`dou.sleep(milliseconds)` accepts finite integer millisecond values. Positive durations perform real asynchronous host work. Zero and negative integer durations return an already-fulfilled `Promise<void>` without starting a timer or acquiring runtime liveness.
+
+Fractional values, `NaN`, infinity, non-number values, and positive durations that cannot fit in Go's `time.Duration` are rejected synchronously.
 
 ## Run a multi-module program
 
@@ -163,15 +226,13 @@ Dou owner loop
     Goja VM
 ```
 
-The internal runtime provides three lifecycle primitives established in M0:
+The runtime uses three lifecycle primitives established in M0:
 
 - `Ref`: keep the runtime alive while host work is outstanding;
 - `Post`: enqueue completion work for the Goja owner;
 - `Unref`: release liveness after the completion has been delivered.
 
-Goja owns Promise job semantics. Dou does not implement a second microtask queue.
-
-M1 introduces no new concurrency and no parallel JavaScript module execution.
+M2 exercises those primitives through a public API rather than introducing a parallel async architecture. Goja still owns Promise job semantics; Dou does not implement a second microtask queue.
 
 ## TypeScript direction
 
@@ -213,17 +274,18 @@ Go is both the implementation language and a design constraint:
 - explicit source dependencies;
 - acyclic dependency order;
 - ordinary Go data structures for module graph construction;
+- direct standard-library timer primitives for M2;
 - explicit errors for expected failures;
 - small orthogonal APIs;
 - standard Go build and test tooling;
 - no CGO requirement;
-- no engine, resolver, loader, or module registry framework.
+- no engine, resolver, loader, timer, scheduler, or module registry framework.
 
 ## Not Bento v2
 
 Bento and other runtimes are useful reference material for mechanisms.
 
-Dou does not inherit Node compatibility, CommonJS, engine abstraction, package resolution, or module semantics merely because another runtime implements them.
+Dou does not inherit Node compatibility, CommonJS, engine abstraction, package resolution, web timers, or module semantics merely because another runtime implements them.
 
 > Study mechanisms, not decisions.
 
@@ -237,7 +299,9 @@ Dou still intentionally contains no:
 - package resolution;
 - bundling;
 - public filesystem/network/HTTP APIs;
-- timers;
+- `setTimeout` / `setInterval` callback timers;
+- timer handles or public timer cancellation;
+- top-level await;
 - workers;
 - engine abstraction;
 - frontend registry;
@@ -261,6 +325,8 @@ CGO_ENABLED=0 go build ./cmd/dou
 - [`docs/milestones/M0/SDD.md`](docs/milestones/M0/SDD.md) — M0 technical design.
 - [`docs/milestones/M1/BDD.md`](docs/milestones/M1/BDD.md) — accepted M1 module behavior.
 - [`docs/milestones/M1/SDD.md`](docs/milestones/M1/SDD.md) — accepted M1 technical design.
+- [`docs/milestones/M2/BDD.md`](docs/milestones/M2/BDD.md) — accepted M2 async behavior.
+- [`docs/milestones/M2/SDD.md`](docs/milestones/M2/SDD.md) — M2 technical design.
 
 ## North star
 

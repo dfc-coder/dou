@@ -22,6 +22,31 @@ The answer MUST distinguish between:
 
 We must never attribute a concrete decision to Rob Pike, Russ Cox, Ken Thompson, Robert Griesemer, or the Go team unless they actually expressed it.
 
+### 1.1 Design authority and human review
+
+The Design Law must resolve design decisions whenever the available evidence and current requirement are sufficient.
+
+```text
+current requirement
+      ↓
+documented evidence
+      ↓
+Design Law
+      ↓
+one derived Dou decision
+      ↓
+human review of fidelity
+```
+
+Rules:
+
+- A BDD or SDD MUST NOT delegate an architectural choice to the human reviewer when one option is clearly preferred by the Thesis and this Design Law.
+- The document must make that decision, explain the documented evidence, and label the Dou-specific inference explicitly.
+- Human review validates that the milestone objective is correct and that the derived design faithfully applies the Thesis and Design Law.
+- Human review may reject a design because the evidence was misread, a requirement is wrong, or the result violates the law; it is not a menu for choosing architecture by preference.
+- Multiple unresolved alternatives are allowed only when the available evidence genuinely cannot distinguish them or when a real external product requirement is missing. The document must explain why the decision cannot yet be derived, and the design is not ready for acceptance while that uncertainty remains.
+- Review gates must therefore distinguish **derived design decisions** from **acceptance of the document as a whole**.
+
 ## 2. Decision rule
 
 When several solutions are technically valid, Dou prefers, in this order:
@@ -280,6 +305,8 @@ A Dou design is not ready for implementation until:
 [ ] explicitly states what is NOT being built
 [ ] documents every deviation
 [ ] explains the main flow end-to-end
+[ ] derives architecture decisions instead of delegating resolvable choices to human preference
+[ ] human review validates fidelity to the Thesis and Design Law
 ```
 
 ## 15. Precedence
