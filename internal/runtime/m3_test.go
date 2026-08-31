@@ -36,14 +36,14 @@ func TestReadTextReturnsUTF8String(t *testing.T) {
 async function main() {
   const value = await dou.fs.readText(%q)
   console.log(typeof value)
-  console.log(value)
+  console.log(value === %q)
 }
 main()
-`, path)
+`, path, want)
 	if err := r.Run(singleModule("main.ts", source)); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if got := stdout.String(); got != "string\n"+want {
+	if got := stdout.String(); got != "string\ntrue\n" {
 		t.Fatalf("stdout = %q", got)
 	}
 }
@@ -116,8 +116,7 @@ func TestWriteTextTruncatesExistingFile(t *testing.T) {
 	}
 
 	r := newTestRuntime(t, &bytes.Buffer{})
-	source := fmt.Sprintf(`dou.fs.writeText(%q, "new")`, path)
-	if err := r.Run(singleModule("main.ts", source)); err != nil {
+	if err := r.Run(singleModule("main.ts", fmt.Sprintf(`dou.fs.writeText(%q, "new")`, path))); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
 	data, err := os.ReadFile(path)
