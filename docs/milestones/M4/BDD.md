@@ -14,7 +14,7 @@ M4 closes the remaining product boundary between that runtime and the TypeScript
 
 > **A Dou TypeScript program has one explicit contract owned by Dou, consistently understood before execution and by TypeScript-aware tooling.**
 
-M4 does not add another host capability. It makes the capabilities and program rules already implemented by M0-M3 explicit, testable, and independent from accidental frontend or editor behavior.
+M4 does not add another host capability. It makes the capabilities and program rules already implemented by M0-M3 explicit, testable, and independent from accidental frontend, engine, or editor behavior.
 
 The intended relationship remains:
 
@@ -97,7 +97,8 @@ Examples of the gap include:
 - the runtime installs `dou`, `dou.sleep`, and `dou.fs`, but TypeScript-aware editors do not know that global contract;
 - `console.log` is provided by Dou, while editor knowledge may currently come from unrelated browser or Node type libraries;
 - an editor may expose host globals such as `window`, `document`, `process`, `require`, or `fetch` even though Dou does not provide them;
-- current frontend tests prove transformation details, but there is no explicit product-level contract proving that accepted TypeScript reaches the pinned Goja engine with the intended behavior.
+- current frontend tests prove transformation details, but there is no explicit product-level contract proving that accepted TypeScript reaches the pinned Goja engine with the intended behavior;
+- a public runtime API can currently exist without a corresponding Dou-owned TypeScript declaration.
 
 M4 closes these gaps without building a new compiler, JavaScript engine, language server, or compatibility layer.
 
@@ -105,34 +106,38 @@ M4 closes these gaps without building a new compiler, JavaScript engine, languag
 
 ## 4. Derived M4 contract
 
-These decisions are derived from the Thesis, Design Law, and the actual M0-M3 implementation.
+These decisions are derived from the Thesis, Design Law, the actual M0-M3 implementation, and the M4 design review.
 
 ```text
-Programming model                    TypeScript
-Program contract owner               Dou
-ECMAScript execution owner           Goja
-Host runtime owner                   Dou
-Current lowering implementation      esbuild Go API
-Lowering implementation status       internal detail
-ECMAScript target setting            internal detail
-New host capabilities                none
+Programming model                     TypeScript
+Program contract owner                Dou
+ECMAScript execution owner            Goja
+Host runtime owner                    Dou
+Current lowering implementation       esbuild Go API
+Lowering implementation status        internal detail
+ECMAScript target setting             internal detail
+New host capabilities                 none
 M0-M3 valid program behavior          preserved
 Dou-owned unsupported forms           rejected before user code executes
-Dou-owned diagnostics                 do not depend on esbuild target wording
+Dou-owned classification              derived from the program, not frontend wording
 Native runtime TypeScript contract    required
+Declaration discovery                 project-wide through a Dou-owned mechanism
 Manual declaration inside user code   not required
 Node host typings by default          not provided
 DOM/browser host typings by default   not provided
 Runtime API / declaration drift       not allowed
+Convenience widening to `any`         not allowed for native Dou signatures
 Semantic type checking in `dou run`   not added
+Second program contract               not added
+Alternate execution path              not added by M4
 New TypeScript compiler               not added
 New parser solely for future needs    not added
 Dou LSP                               not added
 VS Code extension                     not added
-Frontend abstraction/registry         not added
+Frontend adapter/factory/registry     not added
 Engine abstraction                    not added
-Top-level await                        still unsupported
-Dynamic import                         still unsupported
+Top-level await                       still unsupported
+Dynamic import                        still unsupported
 Package resolution                    unchanged
 External dependencies                 not added
 ```
@@ -177,22 +182,46 @@ Scenario: Internal lowering target is not a public contract
   And changing the lowering mechanism must not silently redefine accepted Dou program behavior
 ```
 
+### Scenario: program validity is independent from a preparation implementation
+
+```gherkin
+Scenario: Dou has one program contract
+  Given source is valid under the Dou program contract
+  Then its validity is a property of Dou
+  And not a property of a specific frontend implementation
+  And M4 does not introduce a second independent program-validity contract
+```
+
 ---
 
 ## 6. Dou-owned unsupported program forms
 
 M4 does not broaden the M1-M3 program model. It takes ownership of the already deliberate exclusions that affect Dou program semantics.
 
-### Scenario: top-level await is rejected by Dou
+### Scenario: top-level await is rejected by Dou before lowering defines the outcome
 
 ```gherkin
 Scenario: Reject top-level await as an unsupported Dou program form
-  Given a module contains `await` at module top level
-  When Dou prepares the program
-  Then Dou rejects the program before any module executes
-  And the diagnostic identifies top-level await as unsupported by Dou
+  Given a reachable module contains `await` at module top level
+  When Dou prepares the complete program
+  Then Dou classifies top-level await as unsupported by Dou
+  Before frontend lowering can define that program decision
+  And Dou rejects the complete program before any module executes
   And the diagnostic does not describe the failure as an `es2015` target limitation
 ```
+
+### Scenario: Dou classification is independent from frontend diagnostic wording
+
+```gherkin
+Scenario: Unsupported-form classification does not depend on frontend error text
+  Given source contains a program form deliberately unsupported by Dou
+  When Dou classifies that program form
+  Then the classification is determined from the program
+  And changing internal frontend diagnostic wording does not change the Dou classification
+  And the resulting failure remains a Dou-owned unsupported-program error
+```
+
+This behavior does not prescribe a parser, AST library, scanner, or other implementation mechanism. The SDD must choose the smallest concrete mechanism that satisfies the rule.
 
 ### Scenario: dynamic import remains rejected
 
@@ -315,12 +344,34 @@ Feature: Type-check and complete native Dou globals
 ```gherkin
 Scenario: Editor recognizes the native Dou global
   Given a Dou project opened by a standard TypeScript-aware editor
-  And the project uses the M4 Dou TypeScript environment
+  And the project uses the documented M4 project setup
   When a developer writes `dou.`
   Then `dou` is a known global
   And the tooling can expose `sleep` and `fs`
   And the application source does not need to declare `dou` itself
 ```
+
+### Scenario: declarations are discovered project-wide
+
+```gherkin
+Scenario: Dou declarations are discovered project-wide
+  Given a Dou project uses the documented M4 project setup
+  And application files contain no copied Dou declarations
+  And application files contain no per-file declaration references
+  When the project is opened by a standard TypeScript-aware editor
+  Then the editor recognizes the native Dou globals in every project module
+```
+
+### Scenario: native declarations are supplied by Dou
+
+```gherkin
+Scenario: Native declarations originate from Dou
+  Given a project uses the M4 Dou TypeScript environment
+  Then the native runtime declarations originate from the Dou distribution
+  And application code does not recreate the native API contract
+```
+
+The SDD decides the smallest project/distribution mechanism that gives standard TypeScript tooling this project-wide view. M4 does not prescribe a language server, editor extension, package registry, or generated declaration framework.
 
 ### Scenario: `dou.sleep` has the runtime signature
 
@@ -412,8 +463,6 @@ Scenario: User source does not carry runtime declarations
   And it does not need a triple-slash declaration reference in each source file
 ```
 
-The SDD decides the smallest project/distribution mechanism by which a standard TypeScript language service discovers Dou's declarations.
-
 ---
 
 ## 12. Runtime declarations and runtime behavior cannot drift
@@ -437,6 +486,36 @@ Scenario: Declaration does not invent a runtime API
 Scenario: Runtime API is not invisible to TypeScript
   Given a public native capability implemented by M0-M3
   Then the M4 TypeScript contract includes that capability
+```
+
+### Scenario Outline: tooling does not invent native Dou members
+
+```gherkin
+Scenario Outline: Undeclared native members remain unavailable
+  Given the M4 Dou TypeScript environment
+  When source accesses `<member>`
+  Then standard TypeScript tooling reports that the member is not part of the native Dou contract
+
+  Examples:
+    | member |
+    | `dou.fs.read` |
+    | `dou.fs.readFile` |
+    | `dou.fs.writeFile` |
+    | `dou.http` |
+    | `dou.env` |
+    | `console.error` |
+```
+
+The examples describe the current M0-M3 surface. If a future accepted milestone adds one of these members, its declaration and runtime behavior must be added together and this matrix must evolve with that contract.
+
+### Scenario: native signatures are not widened for convenience
+
+```gherkin
+Scenario: Native TypeScript signatures remain precise
+  Given the M4 Dou TypeScript environment
+  Then `dou.sleep` accepts `number`, not `any`
+  And `dou.fs.readText` accepts `string`, not `any`
+  And `dou.fs.writeText` accepts exactly `string` and `string`, not `any`
 ```
 
 ### Scenario: incompatible signatures fail validation
@@ -512,6 +591,15 @@ Scenario: Lowering implementation can change without redefining Dou source
   Then the program remains accepted and behaviorally compatible unless Dou explicitly changes its program contract
 ```
 
+### Scenario: M4 does not create an alternate program execution path
+
+```gherkin
+Scenario: One execution model remains visible to the product
+  Given M4 needs additional preparation to enforce the Dou program contract
+  Then M4 does not introduce a second independent execution path for the same Dou program
+  And accepted source still reaches the same Goja-owned ECMAScript execution model
+```
+
 ---
 
 ## 15. Diagnostics owned by the correct boundary
@@ -539,7 +627,7 @@ Scenario: Invalid syntax reports source location
   And includes line and column information when the frontend provides them
 ```
 
-M4 does **not** standardize filesystem host error wording, redesign unhandled Promise rejection formatting, or create a general diagnostic framework. Those are hardening concerns unless a concrete M4 requirement depends on them.
+M4 does **not** standardize filesystem host error wording, redesign unhandled Promise rejection formatting, or create a general diagnostic framework. Those remain hardening concerns unless a concrete M4 requirement depends on them.
 
 ---
 
@@ -586,7 +674,7 @@ The editor/tooling contract may use standard TypeScript-aware tooling for develo
 
 ### Applicable principles
 
-- **Documented Go principle:** Go keeps the language specification, compiler behavior, package APIs, and standard tooling explicit rather than making hidden runtime environments part of the language.
+- **Documented Go principle:** Go keeps language rules, compiler behavior, package APIs, and standard tooling explicit rather than making hidden runtime environments part of the language.
 - **Documented Go principle:** the Go toolchain reports statically knowable program failures before a program executes.
 - **Documented Go principle:** exported APIs are explicit contracts; tooling derives useful information from those contracts rather than from hidden runtime mutation.
 - **Documented Go principle:** Go favors a small toolchain and direct mechanisms over additional framework layers.
@@ -596,13 +684,17 @@ The editor/tooling contract may use standard TypeScript-aware tooling for develo
 
 **Dou inference:** M4 should make one current program contract explicit instead of introducing another compiler architecture.
 
-**Dou inference:** rules that Dou already owns, such as the native module model and unsupported top-level await, should be validated before execution and reported as Dou rules.
+**Dou inference:** rules that Dou already owns, such as the native module model and unsupported top-level await, should be classified from the program, validated before execution, and reported as Dou rules. Dou must not infer product semantics by parsing incidental frontend diagnostic text.
 
 **Dou inference:** a TypeScript-first runtime must publish the TypeScript shape of the native runtime it exposes. A runtime-only global that standard TypeScript tooling cannot understand is an incomplete public API.
 
+**Dou inference:** declarations must describe the actual native Dou surface precisely. Convenience is not sufficient reason to widen runtime APIs to `any` or advertise members that do not exist.
+
 **Dou inference:** the default TypeScript host environment should describe Dou, not silently inherit browser or Node host globals that the runtime does not implement.
 
-**Dou inference:** esbuild remains a concrete lowering dependency and Goja remains the concrete engine. M4 does not introduce interfaces, registries, adapters, or an intermediate representation merely to make those roles look abstract.
+**Dou inference:** esbuild remains a concrete lowering dependency and Goja remains the concrete engine. M4 does not introduce interfaces, adapters, providers, factories, registries, or an intermediate representation merely to make those dependencies look replaceable.
+
+**Dou inference:** replaceability alone does not justify abstraction. A second real frontend need must exist before Dou pays for a frontend abstraction.
 
 ### Complexity we avoid
 
@@ -615,12 +707,16 @@ Dou language server
 VS Code extension
 custom replacement for TypeScript standard lib declarations
 JavaScript engine abstraction
-frontend provider/registry
+frontend interface
+frontend adapter
+frontend provider/factory/registry
+second frontend execution path
 stable Dou IR
 ECMAScript target selector
 Node type compatibility
 DOM/Web API type compatibility
 new host API namespaces
+runtime API declaration generator without a demonstrated need
 ```
 
 ### Deviations
@@ -690,6 +786,7 @@ M4 does **not** add:
 - a new compiler frontend abstraction;
 - an engine abstraction;
 - a new intermediate representation;
+- a second independent program contract or alternate execution path;
 - general runtime diagnostic cleanup unrelated to the program contract;
 - cross-platform CI expansion unless required separately as hardening.
 
@@ -700,24 +797,33 @@ M4 does **not** add:
 | Area | M4 acceptance |
 |---|---|
 | Existing M0-M3 valid programs | preserve behavior |
-| Top-level await | rejected as an explicit Dou rule |
+| Program contract ownership | Dou-owned |
+| Top-level await | rejected as an explicit Dou rule before lowering defines the outcome |
 | Dynamic import | rejected as an explicit Dou rule |
 | Existing M1 exclusions | remain explicit Dou rules |
+| Unsupported-form classification | does not depend on frontend diagnostic wording |
 | Malformed TypeScript | rejected before execution with useful source location |
 | Complete graph | all reachable modules satisfy contract before execution |
-| `dou` in TypeScript tooling | known |
+| `dou` in TypeScript tooling | known project-wide |
+| Declaration source | owned and supplied by Dou |
+| Manual declarations in application code | not required |
 | `dou.sleep` type | `(milliseconds: number) => Promise<void>` |
 | `dou.fs.readText` type | `(path: string) => Promise<string>` |
 | `dou.fs.writeText` type | `(path: string, text: string) => Promise<void>` |
 | `console.log` | known from Dou environment, not browser/Node dependency |
 | Foreign host globals | not declared by native Dou environment |
+| Nonexistent native members | not advertised by Dou tooling |
+| Native signature widening to `any` | not allowed |
 | Runtime/declaration drift | rejected by contract tests |
 | Runtime argument validation | preserved |
 | `dou run` semantic type checker | not introduced |
 | Frontend target/version | internal detail |
 | Accepted frontend→Goja constructs | behaviorally tested |
+| Program-validity contracts | exactly one Dou-owned contract |
+| M4 alternate execution path | not introduced |
 | Node/npm/tsc at runtime | not required |
 | New host capabilities | none |
+| Speculative frontend abstraction | none |
 
 ---
 
@@ -727,18 +833,24 @@ M4 is complete only when all of the following are true:
 
 ```text
 [ ] the accepted M0-M3 program surface still works
-[ ] top-level await is rejected as a Dou program rule, not an esbuild target accident
+[ ] top-level await is classified and rejected as a Dou program rule before frontend lowering can define the outcome
+[ ] unsupported-form classification does not inspect or depend on frontend diagnostic wording
 [ ] dynamic import and existing M1 exclusions remain Dou-owned failures
 [ ] the complete reachable graph is validated before any user code executes
 [ ] Dou owns canonical TypeScript declarations for every current native global
-[ ] a standard TypeScript-aware editor can understand the Dou environment through the M4 project/distribution mechanism
-[ ] user source does not need ad hoc `declare const dou` declarations
+[ ] those declarations are supplied by Dou rather than recreated in application source
+[ ] a standard TypeScript-aware editor can understand the Dou environment project-wide through the M4 mechanism
+[ ] user source does not need ad hoc `declare const dou` declarations or per-file declaration references
 [ ] the native Dou type environment does not implicitly advertise Node or browser host APIs
+[ ] the native Dou type environment does not advertise runtime members that do not exist
+[ ] native Dou signatures remain precise and are not widened to `any` for convenience
 [ ] runtime public surface and TypeScript declarations are checked against drift
 [ ] representative accepted TypeScript constructs execute correctly through the current frontend on pinned Goja
 [ ] frontend lowering target remains an internal implementation detail
+[ ] Dou still has one program contract and one Goja-owned ECMAScript execution model
 [ ] `dou run` remains self-contained and does not gain hidden Node/npm/tsc runtime dependencies
 [ ] no new host capability is added
+[ ] no interface, adapter, provider, factory, registry, or alternate frontend path is introduced solely to make esbuild replaceable
 [ ] no speculative parser/compiler/LSP/engine/frontend abstraction is introduced
 [ ] all M0-M3 tests remain green
 [ ] M4 behavior tests are green
@@ -751,7 +863,7 @@ M4 is complete only when all of the following are true:
 
 M4 is successful when this statement becomes true:
 
-> **Dou decides what TypeScript program it accepts, TypeScript tooling can accurately describe the native Dou environment, and Goja remains responsible only for executing the ECMAScript that reaches it.**
+> **Dou decides what TypeScript program it accepts, TypeScript tooling accurately describes the native Dou environment, and Goja remains responsible only for executing the ECMAScript that reaches it.**
 
 Or, more compactly:
 
