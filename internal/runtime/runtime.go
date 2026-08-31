@@ -11,18 +11,25 @@ import (
 
 // Runtime owns one Goja VM and serializes every interaction with it through its loop.
 type Runtime struct {
-	vm     *goja.Runtime
-	loop   *eventLoop
-	stdout io.Writer
-	run    *runState
+	vm         *goja.Runtime
+	loop       *eventLoop
+	stdout     io.Writer
+	rangeError goja.Value
+	run        *runState
 }
 
 // New creates a ready-to-run Dou runtime.
 func New(stdout io.Writer) (*Runtime, error) {
 	vm := goja.New()
+	rangeError := vm.Get("RangeError")
+	if _, ok := goja.AssertFunction(rangeError); !ok {
+		panic("runtime: RangeError constructor is not callable")
+	}
+
 	r := &Runtime{
-		vm:     vm,
-		stdout: stdout,
+		vm:         vm,
+		stdout:     stdout,
+		rangeError: rangeError,
 	}
 	r.loop = newEventLoop(vm)
 	vm.SetPromiseRejectionTracker(r.loop.trackPromiseRejection)
