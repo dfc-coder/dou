@@ -80,19 +80,22 @@ Relative filesystem paths use the process working directory. They are intentiona
 
 ## Runtime model
 
-Dou owns the host runtime; Goja owns ECMAScript execution semantics.
+Dou owns the TypeScript program model and the host environment. Goja owns ECMAScript execution semantics.
 
 ```text
-TypeScript source
-      ↓
-Dou frontend / module model
-      ↓
-validated internal execution representation
-      ↓
-Dou runtime
-      ↓
-Goja
+                 Dou
+┌─────────────────────────────────┐
+│ TypeScript source               │
+│       ↓                         │
+│ Dou frontend / module model     │
+│       ↓                         │
+│     Goja  ↔  Dou host runtime   │
+└─────────────────────────────────┘
 ```
+
+This is not a four-stage execution pipeline. The frontend prepares the program for the engine; the host runtime owns the environment around Goja.
+
+JavaScript emitted by the frontend may exist in memory because Goja executes ECMAScript, but that emitted form is an implementation detail rather than a separate architectural layer or public contract.
 
 The responsibility split is intentional:
 
@@ -103,7 +106,7 @@ Frontend / compilation
   static validation
   lowering
 
-Dou runtime
+Dou host runtime
   Run lifecycle
   single Goja owner
   Post / Ref / Unref
@@ -123,7 +126,7 @@ A useful summary is:
 
 > **Compile what can be known. Let Goja execute ECMAScript. Let Dou own the host.**
 
-Goja is the engine underneath Dou; it is not Dou's program model.
+Goja is the execution engine underneath Dou; it is not Dou's program model or host runtime.
 
 ## Runtime ownership
 
@@ -169,11 +172,11 @@ main()
 `dou.sleep(milliseconds)` accepts primitive finite integer milliseconds.
 
 ```text
-positive     → asynchronous timer host work
-zero/negative→ already-fulfilled Promise<void>
-fraction     → RangeError
-NaN/infinity → RangeError
-non-number   → TypeError
+positive      → asynchronous timer host work
+zero/negative → already-fulfilled Promise<void>
+fraction      → RangeError
+NaN/infinity  → RangeError
+non-number    → TypeError
 ```
 
 Goja owns Promise continuation semantics; Dou does not implement a second microtask queue.
@@ -229,13 +232,11 @@ Today:
 ```text
 TypeScript
  ↓
-esbuild Transform Go API
+Dou frontend
+ └─ esbuild Transform Go API
+    + Dou module processing
  ↓
-ECMAScript AST for Dou module boundaries
- ↓
-private in-memory Dou wrappers
- ↓
-Goja
+Goja  ↔  Dou host runtime
 ```
 
 Target direction:
@@ -243,19 +244,17 @@ Target direction:
 ```text
 TypeScript
  ↓
-official TypeScript frontend in Go
-parse + understand/check + emit
+Dou frontend
+ └─ official TypeScript frontend in Go
+    parse + understand/check + emit
+    + Dou program semantics
  ↓
-internal execution representation
- ↓
-Dou runtime
- ↓
-Goja
+Goja  ↔  Dou host runtime
 ```
 
 The temporary esbuild frontend must not become Dou's conceptual architecture.
 
-JavaScript is an internal execution representation, not Dou's programming model.
+Any JavaScript emitted internally is an implementation detail required by the current engine, not Dou's programming model and not a standalone architecture layer.
 
 ## Go underneath
 
