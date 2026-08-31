@@ -44,6 +44,37 @@ func TestTransformRejectsInvalidSyntax(t *testing.T) {
 	}
 }
 
+func TestTransformPreservesDouClassifiedForms(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		want   string
+	}{
+		{
+			name:   "top-level await",
+			source: `const value = await Promise.resolve(42); console.log(value)`,
+			want:   "await Promise.resolve(42)",
+		},
+		{
+			name:   "dynamic import",
+			source: `const promise = import("./value.ts"); console.log(promise)`,
+			want:   `import("./value.ts")`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, err := Transform("main.ts", []byte(tt.source))
+			if err != nil {
+				t.Fatalf("Transform() error = %v", err)
+			}
+			if !strings.Contains(string(code), tt.want) {
+				t.Fatalf("Transform() output = %q, want containing %q", code, tt.want)
+			}
+		})
+	}
+}
+
 func TestTransformPreservesRuntimeImportsForModuleValidation(t *testing.T) {
 	tests := []struct {
 		name   string
