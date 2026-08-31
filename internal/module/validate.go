@@ -7,8 +7,8 @@ import (
 )
 
 type unsupportedVisitor struct {
-	functionDepth  int
-	dynamicImport  bool
+	functionDepth int
+	dynamicImport bool
 	topLevelAwait bool
 }
 
