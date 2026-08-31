@@ -32,16 +32,22 @@ Goja
 Dou host runtime
 ```
 
-The current implementation is allowed to use JavaScript internally:
+The current and intended frontend evolution is:
 
 ```text
 TypeScript
     ↓
 Dou frontend
-  [esbuild + internal JavaScript AST]
+  ├─ today: esbuild + internal JavaScript AST
+  └─ future: official TypeScript-Go
+             when a suitable stable public embeddable API exists
     ↓
 Goja
+    ↕
+Dou host runtime
 ```
+
+This is **one frontend responsibility evolving over time**, not multiple selectable frontends.
 
 The distinction is mandatory:
 
@@ -51,14 +57,14 @@ Therefore:
 
 ```text
 TypeScript                         public programming model
-Dou program rules                  product semantics
-Goja                               ECMAScript execution semantics
-JavaScript emitted by esbuild      internal detail
-JavaScript AST                     internal detail
-esbuild target                     internal detail
+Dou program rules                 product semantics
+Goja                              ECMAScript execution semantics
+JavaScript emitted by esbuild     internal detail
+JavaScript AST                    internal detail
+esbuild target                    internal detail
 ```
 
-A future frontend change may remove or replace those JavaScript details without changing the Dou program contract.
+A future move to the official TypeScript-Go frontend may change or remove current JavaScript analysis mechanics without changing the Dou program contract. M4 does not add a frontend interface, selector, registry, factory, or alternate execution path in anticipation of that future.
 
 ---
 
@@ -72,6 +78,7 @@ Host runtime owner                    Dou
 JavaScript representation             internal only
 Current frontend dependency           esbuild Go API
 Current program-analysis AST          internal JavaScript AST
+Future frontend direction             official TypeScript-Go when embeddable API is suitable
 New host capabilities                 none
 M0-M3 valid behavior                  preserved
 Unsupported Dou forms                 rejected before execution
@@ -93,8 +100,6 @@ Engine abstraction                    not added
 Feature: Dou owns program validity
 ```
 
-### Scenario: valid M0-M3 programs remain valid
-
 ```gherkin
 Scenario: Preserve existing valid programs
   Given a TypeScript program valid under the accepted M0-M3 contracts
@@ -102,8 +107,6 @@ Scenario: Preserve existing valid programs
   Then its observable runtime behavior remains valid
   And M4 requires no source rewrite merely to adopt the program contract
 ```
-
-### Scenario: program validity belongs to Dou
 
 ```gherkin
 Scenario: Program validity is independent from frontend implementation details
@@ -120,8 +123,6 @@ Scenario: Program validity is independent from frontend implementation details
 
 M4 does not broaden the M1-M3 program model.
 
-### Scenario: top-level await is rejected by Dou
-
 ```gherkin
 Scenario: Reject top-level await as a Dou rule
   Given a reachable module contains top-level await
@@ -132,8 +133,6 @@ Scenario: Reject top-level await as a Dou rule
   And the diagnostic does not describe an internal esbuild target as the product reason
 ```
 
-### Scenario: dynamic import remains rejected
-
 ```gherkin
 Scenario: Reject dynamic import as a Dou rule
   Given a reachable module contains `import(...)`
@@ -141,8 +140,6 @@ Scenario: Reject dynamic import as a Dou rule
   Then Dou identifies dynamic import from program structure
   And rejects the complete program before execution
 ```
-
-### Scenario: existing M1 exclusions remain explicit
 
 ```gherkin
 Scenario Outline: Preserve M1 module exclusions
@@ -209,7 +206,7 @@ Every reachable module must satisfy the same Dou program contract before the fir
 
 The runtime API and its TypeScript description are one public product surface.
 
-M4 must publish one canonical Dou-owned declaration for the current native surface:
+M4 publishes one canonical Dou-owned declaration for the current native surface:
 
 ```text
 console.log(...values)
@@ -220,16 +217,12 @@ dou.fs.readText(path)
 dou.fs.writeText(path, text)
 ```
 
-### Scenario: every current native API is declared
-
 ```gherkin
 Scenario: Current runtime surface has a canonical TypeScript declaration
   Given a public native capability implemented by M0-M3
   Then the canonical Dou TypeScript declaration includes that capability
   And describes its actual public signature
 ```
-
-### Scenario: declarations do not invent capabilities
 
 ```gherkin
 Scenario: Canonical declarations match the actual runtime
@@ -257,8 +250,6 @@ M4 does not require automatic editor discovery of that declaration. Distribution
 Feature: Prevent the current JavaScript implementation from becoming the product model
 ```
 
-### Scenario: internal JavaScript does not define the public language contract
-
 ```gherkin
 Scenario: Internal representation is not a public contract
   Given the current frontend emits JavaScript internally
@@ -268,13 +259,12 @@ Scenario: Internal representation is not a public contract
   And does not advertise an ECMAScript target as the Dou language level
 ```
 
-### Scenario: implementation may evolve without redefining Dou
-
 ```gherkin
 Scenario: Frontend implementation can change behind the Dou contract
   Given a future approved frontend can prepare the same accepted TypeScript program
-  When the internal JavaScript representation changes or disappears
+  When the current esbuild and JavaScript-AST mechanics are replaced or removed
   Then the Dou program contract remains the authority
+  And the product does not expose multiple frontend choices
 ```
 
 ---
@@ -295,7 +285,7 @@ Scenario: M4 adds no external JavaScript runtime dependency
 
 ### Applicable principles
 
-- **Documented Go principle:** keep the language and toolchain rules explicit.
+- **Documented Go principle:** keep language and toolchain rules explicit.
 - **Documented Go principle:** reject statically knowable program errors before execution.
 - **Documented Go principle:** prefer direct concrete dependencies over speculative abstraction.
 - **Documented Go principle:** preserve compatibility deliberately instead of letting implementation changes redefine valid source accidentally.
@@ -308,7 +298,7 @@ M4 classifies the few program forms it already needs to own using program struct
 
 M4 publishes a small canonical TypeScript declaration because public runtime behavior without a TypeScript contract is incomplete for a TypeScript-first runtime.
 
-M4 does not build editor integration, a project manager, a declaration generator, a frontend registry, an engine interface, or a stable JavaScript IR without a present need.
+The current esbuild implementation may later be replaced by the official TypeScript-Go frontend when a suitable stable public embeddable API exists. That future replacement does not justify a frontend interface, registry, selector, or parallel path today.
 
 JavaScript remains current implementation plumbing, not Dou's business.
 
@@ -332,10 +322,10 @@ JavaScript remains current implementation plumbing, not Dou's business.
 - VS Code or other editor integration tests;
 - Dou LSP or editor extension;
 - Node or DOM compatibility typings;
-- new TypeScript compiler;
+- TypeScript-Go integration in M4;
 - a second esbuild transform pass;
 - a second frontend or execution path;
-- frontend interface, adapter, provider, factory, or registry;
+- frontend interface, adapter, provider, factory, registry, or selector;
 - engine abstraction;
 - stable Dou JavaScript IR;
 - public ECMAScript target selection.
@@ -357,6 +347,7 @@ JavaScript remains current implementation plumbing, not Dou's business.
 [ ] the declaration does not widen native APIs to any for convenience
 [ ] runtime/declaration drift is covered by direct contract tests
 [ ] JavaScript and the JavaScript AST remain explicitly documented as internal implementation details only
+[ ] future TypeScript-Go adoption is documented as replacement of the concrete frontend, not as a second frontend choice
 [ ] no stable Dou IR is introduced
 [ ] no second esbuild transform is introduced
 [ ] no IDE/editor integration or project-initialization feature is introduced
