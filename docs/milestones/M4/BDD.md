@@ -1,6 +1,6 @@
 # Dou — M4 Behavior-Driven Design
 
-**Status:** Draft for review  
+**Status:** Reviewed and accepted  
 **Milestone:** M4  
 **Objective:** Own the TypeScript program contract  
 **Governed by:** [`../../DESIGN-LAW.md`](../../DESIGN-LAW.md) and [`../../THESIS.md`](../../THESIS.md)  
