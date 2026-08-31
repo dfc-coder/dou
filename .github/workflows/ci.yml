@@ -56,3 +56,21 @@ jobs:
           TS
           output=$(PATH=/nonexistent ./dou run "$RUNNER_TEMP/dou-async-smoke/main.ts")
           test "$output" = $'before\nafter'
+      - name: Self-contained TypeScript file I/O smoke test
+        run: |
+          mkdir -p "$RUNNER_TEMP/dou-fs-smoke"
+          printf 'hello file io' > "$RUNNER_TEMP/dou-fs-smoke/input.txt"
+          cat > "$RUNNER_TEMP/dou-fs-smoke/main.ts" <<'TS'
+          async function main() {
+            const text = await dou.fs.readText("./input.txt")
+            await dou.fs.writeText("./output.txt", text)
+            console.log(text)
+          }
+          main()
+          TS
+          (
+            cd "$RUNNER_TEMP/dou-fs-smoke"
+            output=$(PATH=/nonexistent "$GITHUB_WORKSPACE/dou" run main.ts)
+            test "$output" = "hello file io"
+            cmp input.txt output.txt
+          )

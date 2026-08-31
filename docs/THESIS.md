@@ -61,21 +61,24 @@ A milestone is not ready for implementation until its BDD and SDD have been revi
 
 The user programs in TypeScript.
 
-JavaScript may exist internally as an execution representation, but it is not Dou's conceptual programming model.
+JavaScript may be emitted internally because Goja executes ECMAScript, but that emitted form is an implementation detail. It is not Dou's conceptual programming model, a public contract, or a separate architectural layer.
+
+Dou is better understood as one product with two explicit responsibilities around a single engine:
 
 ```text
-TypeScript source
-      ↓
-Dou frontend
-      ↓
-internal execution representation
-      ↓
-Dou runtime
-      ↓
-Goja
+                 Dou
+┌─────────────────────────────────┐
+│ TypeScript source               │
+│       ↓                         │
+│ Dou frontend                    │
+│       ↓                         │
+│     Goja  ↔  Dou host runtime   │
+└─────────────────────────────────┘
 ```
 
-The existence of internal JavaScript does not make Dou a JavaScript runtime with a TypeScript layer on top.
+The frontend defines and prepares the TypeScript program. Goja executes ECMAScript. The Dou host runtime owns the environment around that execution.
+
+The existence of internal JavaScript does not make Dou a JavaScript runtime with a TypeScript layer on top, and it does not justify an independent IR subsystem before one is needed.
 
 ### 3.2 Go is both implementation and design constraint
 
@@ -113,13 +116,13 @@ GojaAdapter
 
 If a real need to replace the engine appears in the future, that need must justify the abstraction on its own.
 
-Until then:
+Until then, the relationship is direct:
 
 ```text
-Dou Runtime
-    ↓
-Goja
+Dou frontend → Goja ↔ Dou host runtime
 ```
+
+Goja is the ECMAScript execution engine inside Dou. It does not define Dou's TypeScript program model or host runtime semantics.
 
 ### 3.4 One owner per runtime
 
@@ -146,12 +149,14 @@ M0 uses esbuild's Go API only as a lowering frontend:
 ```text
 TypeScript
     ↓
-esbuild Transform Go API
+Dou frontend
+    └─ esbuild Transform Go API
+       + Dou module processing
     ↓
-JavaScript in memory
-    ↓
-Goja
+Goja  ↔  Dou host runtime
 ```
+
+JavaScript exists in memory between frontend emission and Goja execution, but it is not modeled as an independent Dou architecture layer.
 
 This makes Dou **TypeScript-first**, but not yet TypeScript-native in the stronger sense.
 
@@ -164,13 +169,15 @@ The target is to use the official TypeScript frontend written in Go once it expo
 ```text
 TypeScript
     ↓
-official TypeScript frontend in Go
-parse + understand/check + emit
+Dou frontend
+    └─ official TypeScript frontend in Go
+       parse + understand/check + emit
+       + Dou program semantics
     ↓
-internal execution representation
-    ↓
-Goja
+Goja  ↔  Dou host runtime
 ```
+
+The frontend implementation changes; the architectural roles do not.
 
 Dou must not copy, fork, or internalize the TypeScript compiler merely to accelerate that transition.
 
@@ -384,9 +391,11 @@ Dou must evolve without losing its identity:
 
 ```text
 TypeScript as the programming model
+Dou frontend owns program structure
+Goja owns ECMAScript execution
+Dou host runtime owns the host environment
 Go as implementation and design discipline
-Goja as the single engine
-one owner
+one Goja owner
 small explicit primitives
 composition before compatibility
 one runtime

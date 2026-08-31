@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/dfc-coder/dou/internal/module"
 	"github.com/dop251/goja"
@@ -11,25 +12,66 @@ import (
 
 // Runtime owns one Goja VM and serializes every interaction with it through its loop.
 type Runtime struct {
-	vm         *goja.Runtime
-	loop       *eventLoop
-	stdout     io.Writer
-	rangeError goja.Value
-	run        *runState
+	vm               *goja.Runtime
+	loop             *eventLoop
+	stdout           io.Writer
+	errorConstructor goja.Value
+	rangeError       goja.Value
+	run              *runState
+}
+
+type runState struct {
+	mu      sync.Mutex
+	closed  bool
+	done    chan struct{}
+	workers sync.WaitGroup
+}
+
+func newRunState() *runState {
+	return &runState{done: make(chan struct{})}
+}
+
+func (s *runState) post(r *Runtime, fn task) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.closed {
+		return false
+	}
+
+	r.loop.post(fn)
+	return true
+}
+
+func (s *runState) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.closed {
+		panic("runtime: run state closed twice")
+	}
+
+	s.closed = true
+	close(s.done)
 }
 
 // New creates a ready-to-run Dou runtime.
 func New(stdout io.Writer) (*Runtime, error) {
 	vm := goja.New()
+	errorConstructor := vm.Get("Error")
+	if _, ok := goja.AssertFunction(errorConstructor); !ok {
+		panic("runtime: Error constructor is not callable")
+	}
 	rangeError := vm.Get("RangeError")
 	if _, ok := goja.AssertFunction(rangeError); !ok {
 		panic("runtime: RangeError constructor is not callable")
 	}
 
 	r := &Runtime{
-		vm:         vm,
-		stdout:     stdout,
-		rangeError: rangeError,
+		vm:               vm,
+		stdout:           stdout,
+		errorConstructor: errorConstructor,
+		rangeError:       rangeError,
 	}
 	r.loop = newEventLoop(vm)
 	vm.SetPromiseRejectionTracker(r.loop.trackPromiseRejection)
@@ -95,12 +137,11 @@ func (r *Runtime) Run(program module.Program) error {
 	})
 
 	if err != nil {
-		close(state.done)
-		state.workers.Wait()
+		state.close()
 		r.loop.resetAfterFailure()
 	} else {
 		state.workers.Wait()
-		close(state.done)
+		state.close()
 	}
 	r.run = nil
 	return err
@@ -145,4 +186,28 @@ func (r *Runtime) consoleLog(call goja.FunctionCall) goja.Value {
 	}
 
 	return goja.Undefined()
+}
+
+func (r *Runtime) newError(message string) goja.Value {
+	constructor, ok := goja.AssertFunction(r.errorConstructor)
+	if !ok {
+		panic("runtime: preserved Error constructor is not callable")
+	}
+	value, err := constructor(goja.Undefined(), r.vm.ToValue(message))
+	if err != nil {
+		panic(err)
+	}
+	return value
+}
+
+func (r *Runtime) throwRangeError(message string) {
+	constructor, ok := goja.AssertFunction(r.rangeError)
+	if !ok {
+		panic("runtime: preserved RangeError constructor is not callable")
+	}
+	value, err := constructor(goja.Undefined(), r.vm.ToValue(message))
+	if err != nil {
+		panic(err)
+	}
+	panic(value)
 }
