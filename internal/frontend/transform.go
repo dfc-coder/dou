@@ -18,6 +18,7 @@ func Transform(filename string, source []byte) ([]byte, error) {
 		TreeShaking: api.TreeShakingFalse,
 		TsconfigRaw: `{"compilerOptions":{"verbatimModuleSyntax":true}}`,
 		Supported: map[string]bool{
+			"async-await":     true,
 			"top-level-await": true,
 			"dynamic-import":  true,
 		},
