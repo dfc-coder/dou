@@ -17,7 +17,11 @@ func Transform(filename string, source []byte) ([]byte, error) {
 		Format:      api.FormatESModule,
 		TreeShaking: api.TreeShakingFalse,
 		TsconfigRaw: `{"compilerOptions":{"verbatimModuleSyntax":true}}`,
-		LogLevel:    api.LogLevelSilent,
+		Supported: map[string]bool{
+			"top-level-await": true,
+			"dynamic-import":  true,
+		},
+		LogLevel: api.LogLevelSilent,
 	})
 
 	if len(result.Errors) > 0 {
