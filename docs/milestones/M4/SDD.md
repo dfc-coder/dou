@@ -9,9 +9,9 @@
 
 ## 1. Objective
 
-M4 makes Dou the explicit owner of the TypeScript program contract without adding another compiler path, another esbuild pass, editor infrastructure, or new host capabilities.
+M4 makes Dou the explicit owner of its TypeScript program contract without adding a second compiler path, a second esbuild pass, editor infrastructure, or new host capabilities.
 
-The conceptual architecture remains:
+Conceptually:
 
 ```text
 TypeScript
@@ -23,7 +23,7 @@ Goja
 Dou host runtime
 ```
 
-The current and intended frontend evolution is:
+Frontend evolution is explicit:
 
 ```text
 TypeScript
@@ -38,40 +38,36 @@ Goja
 Dou host runtime
 ```
 
-This is one frontend responsibility evolving over time. It is not a runtime-selectable frontend architecture.
+This is one frontend responsibility evolving over time, not multiple selectable frontends.
 
-The following rule is architectural, not incidental:
+> **JavaScript is not Dou's programming model, product model, public target, or stable IR. It is only current internal plumbing between the TypeScript frontend and Goja.**
 
-> **JavaScript is not Dou's programming model, product model, public target, or stable IR. JavaScript is only the current internal representation used to connect the TypeScript frontend to Goja.**
-
-M4 has only two product outcomes:
+M4 has two product outcomes:
 
 ```text
 M4
 → Dou owns the TypeScript program contract
-→ Dou owns one canonical TypeScript declaration for its native runtime API
+→ Dou owns the canonical TypeScript declaration of its native API
 ```
 
 ---
 
-## 2. Existing implementation before M4
+## 2. Existing path
 
-For each module, M3 performs:
+M3 already performs one preparation path per module:
 
 ```text
 read .ts
   ↓
 frontend.Transform
   ↓
-JavaScript ESM
+internal JavaScript ESM
   ↓
-tdewolff JavaScript parse
+tdewolff JavaScript AST
   ↓
-validateModuleAST
+Dou validation + module analysis
   ↓
-module import/export analysis
-  ↓
-private Dou wrapper rendering
+private Dou wrapper
   ↓
 module.Program
   ↓
@@ -80,20 +76,11 @@ runtime.Run
 Goja
 ```
 
-The important facts are:
-
-- `frontend.Transform` uses the esbuild Go API in-process;
-- `api.ES2015` is an internal compatibility target;
-- TypeScript-only syntax is erased before the internal JavaScript AST is analyzed;
-- M1 already uses that AST to classify module forms and dynamic import;
-- `module.Program` carries wrapper JavaScript required by the current Goja path;
-- none of those JavaScript representations are public Dou contracts.
-
-M4 changes ownership of program decisions, not the execution architecture.
+M4 keeps that shape. It changes who owns program decisions.
 
 ---
 
-## 3. Derived technical decisions
+## 3. Technical decisions
 
 ```text
 Frontend transforms per module       one
@@ -101,7 +88,7 @@ JavaScript AST parses per module     one
 External processes                   none
 Current esbuild target               ES2015, internal only
 Preserved syntax                     async/await, top-level await, dynamic import
-Program-form classifier              existing AST validation path
+Program-form classification          existing AST validation path
 New parser                           none
 New frontend path                    none
 Second esbuild pass                  none
@@ -109,21 +96,16 @@ Stable Dou IR                        none
 Runtime production changes           none
 New host API                         none
 Canonical declaration                types/dou.d.ts
-Declaration generation framework     none
 Editor integration                   none
 Project initialization               none
 TypeScript semantic checking         none in dou run
 ```
 
-Startup remains structurally the M3 path: one file read, one esbuild transform, one AST parse, one program-analysis path.
-
 ---
 
-## 4. One frontend transform
+## 4. One esbuild Transform
 
-M4 keeps the current concrete `frontend.Transform` as the only frontend transform.
-
-The implemented configuration is:
+`frontend.Transform` remains the only transform.
 
 ```go
 api.Transform(source, api.TransformOptions{
@@ -142,55 +124,29 @@ api.Transform(source, api.TransformOptions{
 })
 ```
 
-These `Supported` overrides prevent the internal target from making Dou product decisions.
+The `Supported` overrides do not widen Dou's language contract. They stop the internal esbuild target from making Dou product decisions before Dou can inspect the program.
 
-The implementation review proved that preserving only `top-level-await` is insufficient: with an ES2015 target, esbuild otherwise lowers `await` itself to `yield` before Dou can classify the program. Preserving `async-await` keeps the relevant structure intact for the existing AST analysis.
+Implementation testing proved that preserving only `top-level-await` is insufficient: with the ES2015 target, esbuild otherwise lowers `await` itself to `yield`. Preserving `async-await` keeps the source structure needed by the existing AST classifier.
 
-The resulting rule is:
-
-```text
-TypeScript source
-      ↓
-one esbuild Transform
-  - erase TypeScript-only syntax
-  - lower unrelated syntax as required by the internal target
-  - preserve async/await structure
-  - preserve dynamic import
-      ↓
-Dou classification
-```
-
-The overrides do **not** make top-level await or dynamic import supported Dou features.
+Therefore:
 
 ```text
-top-level await  → preserved → Dou rejects
-dynamic import   → preserved → Dou rejects
+top-level await        → preserved → Dou rejects
+dynamic import         → preserved → Dou rejects
 await in async function → preserved → Dou accepts → Goja executes
 ```
 
-The pinned Goja version executes the accepted native async/await path. M4 regression, race, and smoke tests protect that concrete compatibility. Dou does not advertise an ECMAScript edition as a consequence.
+The pinned Goja executes the accepted native async/await path. Regression, race, and smoke tests protect that concrete compatibility. Dou does not advertise an ECMAScript edition because of this.
 
-No separate `for-await` feature override is required. The current single-transform output retains enough await-bearing structure for Dou to reject module-level `for await`, and the M4 regression test fixes that behavior.
+A separate `for-await` override is not required; the current transform retains enough await-bearing structure for the existing classifier to reject module-level `for await`.
 
 ---
 
-## 5. One AST and one program-analysis path
+## 5. One AST classifier
 
-M4 reuses the JavaScript AST already created by M1 after TypeScript-only syntax has been erased.
+M4 extends the existing `validateModuleAST` visitor instead of adding a parser or classifier framework.
 
-The flow remains:
-
-```text
-frontend.Transform
-      ↓
-js.Parse
-      ↓
-validateModuleAST
-      ↓
-existing import/export analysis
-```
-
-`validateModuleAST` extends the existing visitor with only the state required by the current contract:
+State is limited to:
 
 ```text
 functionDepth
@@ -198,34 +154,25 @@ dynamicImport
 topLevelAwait
 ```
 
-Conceptually:
+Behavior:
 
 ```text
 AST walk
-├─ dynamic import encountered → unsupported
-├─ await encountered
-│     ├─ functionDepth > 0 → allowed
-│     └─ functionDepth = 0 → top-level await → unsupported
-└─ module-level for await → top-level await → unsupported
+├─ dynamic import                 → unsupported
+├─ await, functionDepth = 0       → top-level await → unsupported
+├─ await, functionDepth > 0       → allowed
+└─ module-level for await         → top-level await → unsupported
 ```
 
-Function depth is entered and exited for function declarations, methods, and arrow functions. An underflow is an internal invariant failure and panics.
+Function depth is tracked for function declarations, methods, and arrow functions. Depth underflow is an internal invariant failure and panics.
 
-There is no:
-
-```text
-ProgramClassifier interface
-FrontendAdapter
-SourceAnalyzer registry
-second AST
-second program-validity path
-```
+No `ProgramClassifier`, frontend adapter, registry, second AST, or second validity path is introduced.
 
 ---
 
-## 6. Program preparation remains one operation
+## 6. Complete program preparation
 
-The implementation path is:
+The implementation path remains:
 
 ```text
 TypeScript source
@@ -236,7 +183,7 @@ one internal JavaScript AST
       ↓
 Dou validation + module analysis
       ↓
-existing private module wrapper lowering
+existing private module wrapper
       ↓
 module.Program
       ↓
@@ -245,23 +192,13 @@ existing runtime.Run
 Goja
 ```
 
-The architecture remains the shorter statement:
-
-```text
-TypeScript
-    ↓
-Dou frontend / program rules
-    ↓
-Goja
-```
-
-The long diagram describes current mechanics only. The short diagram describes Dou.
+`module.Build` still validates every reachable module before `runtime.New` and `runtime.Run`. An invalid dependency therefore prevents all user-code side effects.
 
 ---
 
-## 7. JavaScript remains internal
+## 7. JavaScript stays internal
 
-The following remain internal only:
+These are implementation details only:
 
 ```text
 esbuild output JavaScript
@@ -271,34 +208,25 @@ module.Program.Code
 ES2015 target
 ```
 
-They must not become:
+They are not:
 
 ```text
-Dou JavaScript language level
-Dou public emitted format
-Dou stable IR
+Dou language level
+public emitted format
+stable Dou IR
 ExecutionBackend contract
 FrontendOutput contract
-public JavaScript compatibility promise
 ```
 
-`module.Program` remains a useful implementation value but is not stabilized or exposed as a Dou IR.
+When the official TypeScript-Go frontend exposes a suitable stable public embeddable API, Dou may replace the current esbuild/JavaScript-AST mechanics while preserving the same TypeScript program contract.
 
-When the official TypeScript-Go frontend provides a suitable stable public embeddable API, Dou may replace the current esbuild/JavaScript-AST mechanics. That replacement must preserve the Dou TypeScript program contract and must not introduce frontend selection as a product feature.
-
-No interface, factory, provider, registry, or `--frontend` option is introduced now to anticipate that future change.
+M4 does not create a `Frontend` interface, factory, registry, selector, or `--frontend` option in anticipation of that future.
 
 ---
 
 ## 8. Canonical TypeScript declaration
 
-M4 adds:
-
-```text
-types/dou.d.ts
-```
-
-The declaration is intentionally small and source-controlled:
+M4 adds `types/dou.d.ts`:
 
 ```ts
 declare var console: {
@@ -314,101 +242,46 @@ declare var dou: {
 }
 ```
 
-`var` reflects the current mutable global bindings installed by the runtime.
+The file describes only the runtime surface that exists today.
 
-The declaration does not invent future APIs and does not widen the native surface to `any` for convenience.
+It does not declare future APIs and does not widen native signatures to `any` for convenience.
 
-No schema, API registry, or declaration generator is justified by the current four native members.
+No declaration generator or API registry is justified by the current surface.
 
----
-
-## 9. Editor/tooling discovery is not M4
-
-M4 owns the canonical declaration artifact, not how every editor discovers it.
-
-M4 therefore adds none of:
-
-```text
-dou init
-tsconfig generation
-npm package solely for typings
-TypeScript language-service integration
-VS Code extension
-Dou LSP
-editor integration CI
-```
-
-The distinction is deliberate:
-
-```text
-canonical Dou TypeScript API definition → M4
-automatic editor/project discovery      → future tooling/distribution
-```
-
-No runtime or CI process is spent simulating an IDE.
+Automatic IDE discovery is explicitly outside M4. M4 owns the declaration; future tooling/distribution work may decide how editors discover it.
 
 ---
 
-## 10. Diagnostics
+## 9. Diagnostics
 
-Malformed TypeScript remains a frontend syntax failure with source location when provided by esbuild.
+Malformed TypeScript remains a frontend syntax error with source location when esbuild provides it.
 
-Dou-owned exclusions are structural AST decisions.
-
-M4 explicitly avoids:
-
-```go
-if strings.Contains(err.Error(), "Top-level await") {
-    // infer program semantics
-}
-```
-
-Instead:
+Dou-owned exclusions come from program structure:
 
 ```text
-program structure
+program AST
     ↓
 Dou classification
     ↓
 Dou diagnostic
 ```
 
-Current Dou-owned errors include:
+M4 never infers product semantics by matching esbuild error strings.
+
+Current Dou-owned diagnostics include:
 
 ```text
 module: <path>: top-level await is not supported by Dou
 module: <path>: dynamic import() is not supported by Dou
 ```
 
-M4 does not introduce a general diagnostic framework or clean unrelated host-error wording.
-
 ---
 
-## 11. Complete graph validation remains before execution
+## 10. Runtime boundary
 
-The CLI still follows:
+No M4 production change is required under `internal/runtime`.
 
-```text
-parse args
-  ↓
-module.Build
-  ↓
-runtime.New
-  ↓
-runtime.Run
-```
-
-Every reachable module is prepared and validated before runtime execution starts. A Dou-invalid dependency therefore prevents earlier reachable filesystem code from executing.
-
-Program-form validation does not move into `runtime.Run`.
-
----
-
-## 12. Runtime behavior remains unchanged
-
-M4 does not change production code under `internal/runtime`.
-
-The existing contracts remain:
+Preserved behavior includes:
 
 ```text
 one Goja owner
@@ -422,21 +295,19 @@ UTF-8 boundary
 Run-scoped completion isolation
 ```
 
-The only M4 runtime addition is a direct test that locks the current native public surface against the canonical declaration.
+A runtime test only locks the current native public member surface against declaration drift.
 
 ---
 
-## 13. File-level implementation
+## 11. Files
 
-Production changes:
+Production:
 
 ```text
-internal/frontend/transform.go   preserve the syntax Dou must classify
-a internal/module/validate.go    extend existing structural validation
+internal/frontend/transform.go   preserve syntax needed for Dou classification
+internal/module/validate.go      extend existing structural validation
 types/dou.d.ts                   canonical TypeScript declaration
 ```
-
-`internal/module/validate.go` remains in the existing module package; no new production package is introduced.
 
 Tests:
 
@@ -448,49 +319,30 @@ cmd/dou/m4_test.go
 types/dou_test.go
 ```
 
-There is no production change to:
-
-```text
-internal/runtime
-module.Program shape
-module resolution
-M2/M3 host APIs
-```
+No new production package is introduced.
 
 ---
 
-## 14. Test design
-
-Program-contract coverage includes:
+## 12. Required tests
 
 ```text
-valid async function await             → accepted and executes
-module-level await                     → Dou rejection
-module-level for await                 → Dou rejection
-module-level await in dependency       → whole graph rejected before side effects
-dynamic import                         → Dou rejection
-malformed TypeScript                   → frontend syntax failure
-existing M1 exclusions                 → unchanged
-valid M0-M3 programs                   → unchanged
+valid async function await         → executes
+module-level await                 → Dou rejection
+module-level for await             → Dou rejection
+TLA in reachable dependency        → whole graph rejected before side effects
+dynamic import                     → Dou rejection
+malformed TypeScript               → frontend syntax failure
+existing M1 exclusions             → unchanged
+M0-M3 runtime behavior             → unchanged
+canonical declaration              → exact current native surface
+native runtime members             → exact current surface
 ```
 
-Frontend coverage proves that the single transform preserves TLA and dynamic import for Dou classification, and preserves native async/await required to distinguish valid function-local await from invalid module-level await.
-
-Declaration tests compare the source-controlled declaration against the exact expected M0-M3 native surface and reject convenience or future members.
-
-Runtime tests independently lock:
-
-```text
-console      → log
-dou          → fs, sleep
-dou.fs       → readText, writeText
-```
-
-No TypeScript compiler or IDE process is started by M4 tests.
+No TypeScript compiler, language server, or IDE process is started by M4 tests.
 
 ---
 
-## 15. Performance and complexity
+## 13. Performance
 
 Per module:
 
@@ -502,45 +354,28 @@ M4
 read → esbuild → parse → analyze(+small checks) → render
 ```
 
-There is:
-
-```text
-one esbuild Transform
-one AST parse
-no external process
-no second lowering pass
-no semantic type-check phase
-no IDE process
-no runtime scheduling change
-```
-
-M4 therefore adds only small structural checks to the existing preparation path. The dominant frontend work remains the same single transform and parse already present in M3.
+There is one transform, one AST parse, no external process, no second lowering pass, no type-check phase, no IDE process, and no runtime scheduling change.
 
 ---
 
-## 16. How would the creators of Go do it?
+## 14. How would the creators of Go do it?
 
-### Technically possible but rejected
+Technically possible but rejected:
 
 ```text
 two esbuild passes
-separate TypeScript source parser
-parse esbuild error strings
-frontend adapter/interface/factory
+separate TypeScript parser
+parsing esbuild error strings
+frontend interface/adapter/factory
 multiple frontend choices
 stable JavaScript IR
 dou init for typings
-project manager
 tsconfig generation
 editor integration tests
 declaration schema/generator
 ```
 
-None is required by the present problem.
-
-### Go-aligned design
-
-Use the concrete tools and path already present:
+Dou uses the concrete tools already present:
 
 ```text
 one esbuild Transform
@@ -549,16 +384,14 @@ one existing module builder
 one small declaration file
 ```
 
-Preserve only the syntax required for Dou to make its own current program decisions. Let the pinned Goja execute accepted ECMAScript async semantics. Keep JavaScript behind the frontend boundary.
-
-Future replacement by TypeScript-Go is handled when the real embeddable API exists, not by paying for an abstraction today.
+Preserve only what Dou must classify. Let Goja execute accepted ECMAScript semantics. Keep JavaScript behind the frontend boundary. Defer TypeScript-Go integration until the real public embeddable API exists.
 
 ---
 
-## 17. Explicitly out of M4
+## 15. Explicitly out of M4
 
 - second esbuild transform;
-- new frontend/compiler path;
+- second frontend/compiler path;
 - TypeScript-Go integration now;
 - frontend selection or registry;
 - semantic type checking in `dou run`;
@@ -571,36 +404,34 @@ Future replacement by TypeScript-Go is handled when the real embeddable API exis
 - LSP or editor extension;
 - declaration generator or API registry;
 - new host APIs;
-- package resolution or external dependencies;
+- external package resolution;
 - top-level await support;
 - dynamic import support;
 - runtime redesign.
 
 ---
 
-## 18. Implementation result
-
-Implemented on `feat/m4-program-contract`:
+## 16. Implementation result
 
 ```text
-[done] one Transform preserves async-await, top-level-await, and dynamic-import for Dou decisions
+[done] one Transform preserves async-await, top-level-await, and dynamic-import
 [done] existing AST visitor classifies top-level await and dynamic import
-[done] async function await remains valid
-[done] complete graph rejection prevents host side effects
+[done] async function await remains valid and executes on pinned Goja
+[done] invalid reachable modules prevent host side effects
 [done] types/dou.d.ts defines the exact native TypeScript API
 [done] runtime/declaration surfaces are directly regression-tested
-[done] no new runtime production behavior
-[done] no new production package
-[done] no second frontend path or esbuild pass
+[done] no runtime production behavior added
+[done] no production package added
+[done] no second frontend path or esbuild pass added
 ```
 
 ---
 
-## 19. Final technical rule
+## 17. Final technical rule
 
 > **TypeScript is the program. Dou owns its rules. JavaScript is temporary internal plumbing. Goja executes ECMAScript. Dou owns the host.**
 
-Current implementation:
+Implementation:
 
 ```text
 TS
