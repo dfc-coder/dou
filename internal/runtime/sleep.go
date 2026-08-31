@@ -107,9 +107,9 @@ func (r *Runtime) sleepDuration(value goja.Value) (int64, bool) {
 }
 
 func (r *Runtime) throwSleepRangeError(message string) {
-	constructor, ok := goja.AssertFunction(r.vm.Get("RangeError"))
+	constructor, ok := goja.AssertFunction(r.rangeError)
 	if !ok {
-		panic("runtime: RangeError constructor is not callable")
+		panic("runtime: preserved RangeError constructor is not callable")
 	}
 	value, err := constructor(goja.Undefined(), r.vm.ToValue("dou.sleep: "+message))
 	if err != nil {
