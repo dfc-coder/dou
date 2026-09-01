@@ -126,6 +126,33 @@ All access to Goja returns to a single owner.
 
 Concurrent Go work may happen outside the owner, but any result that touches JavaScript must return through the runtime boundary.
 
+### 3.5 Process authority model
+
+A Dou program is an ordinary user program with the authority of the operating-system process that runs it, like a Go program.
+
+```text
+OS user / container / service account
+              ↓
+         Dou process
+              ↓
+      TypeScript program
+```
+
+Dou does not insert a sandbox, permission layer, capability grant system, or reduced-authority boundary between the process and the TypeScript program.
+
+When Dou exposes a host API, that API may use the authority already possessed by the Dou process. The operating system remains the authority boundary.
+
+Therefore, subject to the native APIs that exist at a given milestone:
+
+- a program may read an environment variable present in the Dou process environment;
+- filesystem access is governed by the process's filesystem permissions;
+- network access is governed by the process and operating-system/network environment;
+- listener authority is governed by the process and operating system.
+
+The absence of a Dou API can make a capability unavailable, but it is not a security boundary.
+
+Dou does **not** claim to safely execute untrusted TypeScript code with reduced authority. Running untrusted code requires external isolation such as an appropriate OS user, container, VM, sandbox, or other execution boundary outside the Initial Runtime.
+
 ## 4. TypeScript frontend
 
 ### Today
@@ -174,6 +201,8 @@ Dou is not, by default:
 - a bundler;
 - a framework for interchangeable engines;
 - its own TypeScript compiler;
+- a sandbox or permission runtime;
+- a runtime for safely executing untrusted code with reduced authority;
 - a collection of compatibility APIs added before Dou has a concrete need for them.
 
 External compatibility may become a future feature if a real need exists.
@@ -199,7 +228,7 @@ Each command appears only when real behavior justifies it.
 
 The first publicly usable Dou runtime is defined as:
 
-> **Dou Initial Runtime: un ejecutable TypeScript autocontenido capaz de ejecutar programas locales compuestos, interactuar con el host, consumir servicios externos y mantener un servicio HTTP, de manera segura por defecto, conservando un único modelo de ejecución y una API nativa pequeña.**
+> **Dou Initial Runtime: un ejecutable TypeScript autocontenido capaz de ejecutar programas locales compuestos, interactuar con el host, consumir servicios externos y mantener un servicio HTTP, conservando un único modelo de ejecución, una API nativa pequeña y la autoridad normal del proceso que lo ejecuta.**
 
 The Initial Runtime is released as `v0.1.0`.
 
@@ -323,7 +352,7 @@ M8 does not introduce an application framework, router framework, middleware fra
 
 ### M9 — Runtime hardening
 
-> Dou presents a safe, predictable, TypeScript-facing runtime boundary suitable for programs written by people other than its authors.
+> Dou presents a predictable, TypeScript-facing runtime boundary suitable for programs written by people other than its authors.
 
 M9 introduces no new major host domain. It closes the cross-cutting behavior required before publication:
 
@@ -332,11 +361,11 @@ M9 introduces no new major host domain. It closes the cross-cutting behavior req
 - fatal-run and liveness correctness;
 - clean long-lived shutdown behavior;
 - race and resource-leak validation;
-- documented safe defaults;
+- documented process-authority behavior;
 - explicit unsupported behavior;
 - no avoidable leakage of generated-JavaScript or internal runtime mechanics into the user debugging model.
 
-M9 must audit the authority exposed by every host capability added through M8.
+M9 must audit that every host capability remains consistent with the process-authority model defined by this Thesis.
 
 ### M10 — Initial Public Runtime
 
@@ -354,7 +383,7 @@ It establishes at least:
 - runtime version identification and command help;
 - installation and Initial Runtime documentation;
 - release CI and end-to-end tests against the release artifact;
-- a final safe-defaults audit.
+- a final process-authority consistency audit.
 
 The release must validate three complete program classes:
 
@@ -389,34 +418,45 @@ M10 distribution
 - M9 hardens the completed runtime model instead of mixing public-product cleanup into each new host domain.
 - M10 publishes and validates the completed Initial Runtime; it does not hide unfinished runtime design behind packaging.
 
-## 10. Safe-by-default rule
+## 10. Process authority rule
 
-“Safe by default” is a cross-cutting Initial Runtime invariant, not an automatic copy of another runtime's permission model.
+Dou follows the ordinary Go-style process authority model.
 
-Unless the Thesis is explicitly changed, the operating system remains Dou's primary authority boundary.
+> **A Dou program is a normal user program with the authority of the process that executes it.**
+
+The operating system is Dou's authority boundary. Dou does not introduce an internal permission model for the Initial Runtime.
 
 Every BDD from M5 onward must answer:
 
 ```text
-What new host authority does this milestone expose?
-Is that authority requested explicitly by the program?
-Does Dou broaden operating-system authority implicitly?
-What dangerous behavior could occur through defaults?
-What is the safest default that still completely solves the capability?
+What host capability does this milestone expose?
+Which operating-system/process authority does that capability use?
+Does Dou preserve that authority model without inventing a second policy layer?
+What behavior is explicit in the API?
+What behavior remains deliberately outside the milestone?
 ```
 
-At minimum, Dou must not introduce:
+Examples:
 
-- implicit execution of external code;
-- implicit dependency installation;
-- implicit package scripts;
-- implicit remote imports;
-- silent widening of filesystem or network scope;
-- disabled TLS verification by default;
-- externally reachable listener behavior through an accidental default;
-- silent fallback to less-safe behavior after failure.
+```text
+process environment
+  → if a value is visible to the Dou process and the API can name it,
+    the TypeScript program may read it
 
-A future sandbox or permission system requires its own concrete product requirement and an explicit Thesis amendment.
+filesystem
+  → if the Dou process can access a path and the Dou filesystem API supports the operation,
+    the TypeScript program may perform it
+
+network
+  → if the Dou process can reach or bind an endpoint and the Dou network API supports the operation,
+    the TypeScript program may use that authority
+```
+
+This rule does not require Dou to expose every process capability. The roadmap still controls which APIs exist.
+
+It does mean that Dou must not pretend that API omission, named lookup, or lack of enumeration is a sandbox or security boundary.
+
+A future sandbox, permission system, reduced-authority mode, or untrusted-code execution model requires its own concrete product requirement and an explicit Thesis amendment.
 
 ## 11. Deliberate roadmap change made during M0
 
@@ -529,7 +569,8 @@ The following are explicitly not required for the Initial Runtime:
 - Node or Web compatibility layers;
 - plugin or native-addon systems;
 - database APIs;
-- a Dou-specific crypto framework.
+- a Dou-specific crypto framework;
+- a permission/sandbox framework.
 
 Their absence does not make `v0.1.0` incomplete.
 
@@ -553,6 +594,7 @@ Dou frontend owns program structure
 Goja owns ECMAScript execution
 Dou host runtime owns the host environment
 Go as implementation and design discipline
+OS process is the authority boundary
 one Goja owner
 small explicit primitives
 composition before compatibility
