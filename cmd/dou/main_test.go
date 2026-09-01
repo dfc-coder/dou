@@ -254,11 +254,18 @@ func TestRunRejectsMissingArgument(t *testing.T) {
 	}
 }
 
-func TestRunRejectsExtraArguments(t *testing.T) {
+func TestRunAcceptsProgramArguments(t *testing.T) {
+	dir := t.TempDir()
+	filename := filepath.Join(dir, "main.ts")
+	writeFile(t, filename, `console.log(dou.args.join(","))`)
+
 	var stdout, stderr bytes.Buffer
-	status := run([]string{"run", "main.ts", "extra"}, &stdout, &stderr)
-	if status == 0 {
-		t.Fatal("status = 0, want failure")
+	status := run([]string{"run", filename, "alpha", "42"}, &stdout, &stderr)
+	if status != 0 {
+		t.Fatalf("status = %d, stderr = %q", status, stderr.String())
+	}
+	if got := stdout.String(); got != "alpha,42\n" {
+		t.Fatalf("stdout = %q, want %q", got, "alpha,42\n")
 	}
 }
 
