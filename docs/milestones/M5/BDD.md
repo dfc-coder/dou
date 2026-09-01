@@ -458,11 +458,10 @@ M5 adds no Promise rejection path because it adds no asynchronous operation.
 
 ## 12. How would the creators of Go do it?
 
-### Applicable principles
+### Applicable documented evidence
 
 - **Documented Go mechanism:** the standard `os` package exposes process arguments directly through `os.Args`.
 - **Documented Go mechanism:** `os.LookupEnv` performs explicit lookup and distinguishes an unset variable from a variable set to the empty string.
-- **Documented Go principle reflected by the standard library:** process configuration is exposed through small direct primitives rather than requiring an application configuration framework.
 - **Dou Design Law:** prefer the simplest complete solution, standard Go primitives, explicit composition, and one obvious native path.
 
 ### Application to this behavior
@@ -487,6 +486,8 @@ Both operations are synchronous because the underlying process metadata requires
 ### Dou inference
 
 The Go standard-library mechanisms are implementation evidence, not APIs to copy mechanically.
+
+From those mechanisms and the Design Law, Dou infers that M5 should expose small direct primitives rather than a process or configuration framework.
 
 Dou removes the runtime-specific CLI prefix from the argument list because `dou`, `run`, and the entry file describe how Dou launches the program, not the arguments of the TypeScript program itself.
 
