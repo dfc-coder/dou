@@ -85,7 +85,7 @@ Relative filesystem paths use the process working directory. They are intentiona
 
 The canonical product target is:
 
-> **Dou Initial Runtime: un ejecutable TypeScript autocontenido capaz de ejecutar programas locales compuestos, interactuar con el host, consumir servicios externos y mantener un servicio HTTP, de manera segura por defecto, conservando un único modelo de ejecución y una API nativa pequeña.**
+> **Dou Initial Runtime: un ejecutable TypeScript autocontenido capaz de ejecutar programas locales compuestos, interactuar con el host, consumir servicios externos y mantener un servicio HTTP, conservando un único modelo de ejecución, una API nativa pequeña y la autoridad normal del proceso que lo ejecuta.**
 
 The roadmap to `v0.1.0` is fixed in [`docs/THESIS.md`](docs/THESIS.md):
 
@@ -116,6 +116,24 @@ Dou v0.1.0
 ```
 
 The roadmap fixes the capability and order of each milestone. BDDs and SDDs derive the smallest complete behavior and implementation under the Design Law; they do not silently redefine the roadmap.
+
+## Process authority
+
+A Dou program is a normal user program with the authority of the operating-system process that executes it, like a Go program.
+
+```text
+OS user / container / service account
+              ↓
+         Dou process
+              ↓
+      TypeScript program
+```
+
+Dou does not insert a sandbox, permission layer, capability grant system, or reduced-authority boundary between the process and the TypeScript program.
+
+If a native Dou API exposes an operation and the Dou process has OS authority to perform it, the TypeScript program may use that authority through the API.
+
+Dou does not claim to safely execute untrusted TypeScript code. External isolation is required when code should run with less authority than the launching process.
 
 ## Runtime model
 
