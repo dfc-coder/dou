@@ -74,3 +74,14 @@ jobs:
             test "$output" = "hello file io"
             cmp input.txt output.txt
           )
+      - name: Self-contained invocation context smoke test
+        env:
+          DOU_M5_SMOKE: from-env
+        run: |
+          mkdir -p "$RUNNER_TEMP/dou-m5-smoke"
+          cat > "$RUNNER_TEMP/dou-m5-smoke/main.ts" <<'TS'
+          console.log(dou.args.join("|"))
+          console.log(dou.env.get("DOU_M5_SMOKE"))
+          TS
+          output=$(PATH=/nonexistent ./dou run "$RUNNER_TEMP/dou-m5-smoke/main.ts" alpha 42 --verbose)
+          test "$output" = $'alpha|42|--verbose\nfrom-env'
