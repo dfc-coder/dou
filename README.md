@@ -26,7 +26,7 @@ code + tests
 ```
 
 [`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) governs **how** Dou is designed.  
-[`docs/THESIS.md`](docs/THESIS.md) governs **what** Dou is and where it is going.
+[`docs/THESIS.md`](docs/THESIS.md) governs **what** Dou is, the Initial Runtime target, and the canonical roadmap.
 
 Every BDD and SDD must explicitly answer:
 
@@ -34,16 +34,17 @@ Every BDD and SDD must explicitly answer:
 
 ## Current status
 
-M0-M3 are implemented.
+M0-M4 are implemented.
 
 ```text
 M0  TypeScript execution and runtime core
-M1  static local TypeScript modules
-M2  first public async host capability
+M1  local TypeScript program composition
+M2  asynchronous host execution
 M3  fundamental local UTF-8 text file I/O
+M4  TypeScript program contract
 ```
 
-The current native host surface is deliberately small:
+The current native host surface remains deliberately small:
 
 ```text
 dou
@@ -53,7 +54,9 @@ dou
     └── writeText(path, text)
 ```
 
-### M3 example
+M4 also publishes the canonical TypeScript declaration of that native surface in `types/dou.d.ts`.
+
+### Current example
 
 ```ts
 async function main() {
@@ -78,6 +81,42 @@ go build ./cmd/dou
 
 Relative filesystem paths use the process working directory. They are intentionally independent from M1 module-relative import resolution.
 
+## Initial Runtime target
+
+The canonical product target is:
+
+> **Dou Initial Runtime: un ejecutable TypeScript autocontenido capaz de ejecutar programas locales compuestos, interactuar con el host, consumir servicios externos y mantener un servicio HTTP, de manera segura por defecto, conservando un único modelo de ejecución y una API nativa pequeña.**
+
+The roadmap to `v0.1.0` is fixed in [`docs/THESIS.md`](docs/THESIS.md):
+
+```text
+M0   TypeScript execution and runtime core        DONE
+ ↓
+M1   Local program composition                     DONE
+ ↓
+M2   Asynchronous host execution                   DONE
+ ↓
+M3   Fundamental local text I/O                    DONE
+ ↓
+M4   TypeScript program contract                   DONE
+ ↓
+M5   Invocation context
+ ↓
+M6   Binary data through local I/O
+ ↓
+M7   Outbound HTTP/HTTPS
+ ↓
+M8   Inbound HTTP and long-lived runtime
+ ↓
+M9   Runtime hardening
+ ↓
+M10  Initial Public Runtime
+ ↓
+Dou v0.1.0
+```
+
+The roadmap fixes the capability and order of each milestone. BDDs and SDDs derive the smallest complete behavior and implementation under the Design Law; they do not silently redefine the roadmap.
+
 ## Runtime model
 
 Dou owns the TypeScript program model and the host environment. Goja owns ECMAScript execution semantics.
@@ -93,11 +132,7 @@ Dou owns the TypeScript program model and the host environment. Goja owns ECMASc
 └─────────────────────────────────┘
 ```
 
-This is not a four-stage execution pipeline. The frontend prepares the program for the engine; the host runtime owns the environment around Goja.
-
-JavaScript emitted by the frontend may exist in memory because Goja executes ECMAScript, but that emitted form is an implementation detail rather than a separate architectural layer or public contract.
-
-The responsibility split is intentional:
+JavaScript emitted by the frontend may exist in memory because Goja executes ECMAScript, but that emitted form is an implementation detail rather than a separate architecture layer or public contract.
 
 ```text
 Frontend / compilation
@@ -112,7 +147,6 @@ Dou host runtime
   Post / Ref / Unref
   host concurrency
   native APIs
-  filesystem and timer semantics
 
 Goja
   ECMAScript execution
@@ -125,8 +159,6 @@ Goja
 A useful summary is:
 
 > **Compile what can be known. Let Goja execute ECMAScript. Let Dou own the host.**
-
-Goja is the execution engine underneath Dou; it is not Dou's program model or host runtime.
 
 ## Runtime ownership
 
@@ -155,9 +187,9 @@ Host work uses three lifecycle primitives:
 
 M3 adds a Run-scoped close/post gate so a host operation that finishes after a failed Run cannot publish a stale completion into Goja or a later Run.
 
-Dou does **not** pretend that every operating-system filesystem call can be cancelled. A write that already entered the host filesystem may still finish after a fatal Run; its runtime completion is discarded. M3 does not promise transactions or host-side rollback.
+Dou does not pretend that every operating-system filesystem call can be cancelled. A write that already entered the host filesystem may still finish after a fatal Run; its runtime completion is discarded.
 
-## M2 async capability
+## Async capability
 
 ```ts
 async function main() {
@@ -209,8 +241,6 @@ complete validation before execution
 
 M1 deliberately does not add Node resolution, CommonJS, `node_modules`, package metadata, default exports, dynamic import, top-level await, or bundling.
 
-Complete graph validation happens before any module executes. M3 preserves that boundary, so an invalid program cannot start filesystem side effects from a reachable module.
-
 ## Text boundary
 
 M3 exposes UTF-8 text, not generic bytes.
@@ -223,9 +253,11 @@ host file bytes
 
 ECMAScript strings may contain ill-formed UTF-16. Dou validates paths and write contents before converting them to host UTF-8 so an unpaired surrogate cannot be silently replaced while crossing the boundary.
 
-Invalid public arguments fail synchronously before Promise creation, `Ref`, goroutine start, or host I/O.
+M6 is the canonical milestone that will extend this concrete I/O capability to arbitrary binary data. Until M6 is accepted and implemented, Dou has no public binary-data contract.
 
-## TypeScript direction
+## TypeScript contract and direction
+
+M4 makes TypeScript the explicit public program contract and keeps generated JavaScript internal.
 
 Today:
 
@@ -252,9 +284,7 @@ Dou frontend
 Goja  ↔  Dou host runtime
 ```
 
-The temporary esbuild frontend must not become Dou's conceptual architecture.
-
-Any JavaScript emitted internally is an implementation detail required by the current engine, not Dou's programming model and not a standalone architecture layer.
+The temporary esbuild frontend must not become Dou's conceptual architecture. A future frontend replacement must preserve the Dou program contract rather than introduce parallel execution paths.
 
 ## Go underneath
 
@@ -271,8 +301,6 @@ Go is both implementation language and design constraint:
 - no CGO requirement;
 - no engine, filesystem, worker, scheduler, provider, or registry framework without a demonstrated need.
 
-M3 uses `os.ReadFile`, `os.WriteFile`, goroutines, and the existing runtime lifecycle directly. It adds no filesystem dependency and does not change `go.mod`.
-
 ## Not Bento v2
 
 Bento, Node, Deno, Bun, and other runtimes are useful reference material for mechanisms.
@@ -285,23 +313,23 @@ Compatibility may become a feature if a real need exists. It does not define Dou
 
 ## Current boundaries
 
-Dou still intentionally contains no:
+At M4, Dou still intentionally contains no:
 
+- invocation arguments/environment API;
+- binary filesystem API or public binary-data contract;
+- HTTP/network API;
 - Node compatibility or CommonJS;
 - package manager or package resolution;
 - bundling;
-- binary filesystem API;
-- filesystem streams, handles, append, directory, stat, watcher, or permissions APIs;
-- HTTP/network API;
+- filesystem streams, handles, directory, watcher, or permissions APIs;
 - `setTimeout` / `setInterval` callback timers;
-- timer handles or public timer cancellation;
 - top-level await;
 - workers;
 - engine abstraction;
 - frontend registry;
 - semantic TypeScript type checker.
 
-The absence of semantic type checking remains deliberate: the current esbuild frontend performs TypeScript lowering, not a `tsc --noEmit` equivalent.
+These are current boundaries, not an open-ended roadmap. Capabilities required for the Initial Runtime are added only in the milestone assigned to them by the Thesis.
 
 ## Verify
 
@@ -311,16 +339,17 @@ go test -race ./...
 CGO_ENABLED=0 go build ./cmd/dou
 ```
 
-CI additionally runs self-contained M1 module, M2 async, and M3 file-I/O smoke tests with external JavaScript tooling unavailable on `PATH`.
+CI runs self-contained runtime smoke tests with external JavaScript tooling unavailable on `PATH`.
 
 ## Design documents
 
 - [`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) — canonical design law.
-- [`docs/THESIS.md`](docs/THESIS.md) — canonical product/runtime thesis.
+- [`docs/THESIS.md`](docs/THESIS.md) — canonical product/runtime thesis and roadmap.
 - [`docs/milestones/M0/BDD.md`](docs/milestones/M0/BDD.md) / [`SDD.md`](docs/milestones/M0/SDD.md)
 - [`docs/milestones/M1/BDD.md`](docs/milestones/M1/BDD.md) / [`SDD.md`](docs/milestones/M1/SDD.md)
 - [`docs/milestones/M2/BDD.md`](docs/milestones/M2/BDD.md) / [`SDD.md`](docs/milestones/M2/SDD.md)
 - [`docs/milestones/M3/BDD.md`](docs/milestones/M3/BDD.md) / [`SDD.md`](docs/milestones/M3/SDD.md)
+- [`docs/milestones/M4/BDD.md`](docs/milestones/M4/BDD.md) / [`SDD.md`](docs/milestones/M4/SDD.md)
 
 ## North star
 
@@ -333,6 +362,6 @@ dou build main.ts
 dou fmt
 ```
 
-Those commands are product direction, not all current features.
+Those commands remain product direction, not all Initial Runtime requirements.
 
 **One runtime. One way.**
