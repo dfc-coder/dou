@@ -1,6 +1,6 @@
 # Dou — M5 Behavior-Driven Design
 
-**Status:** Ready for human review  
+**Status:** Reviewed and accepted  
 **Milestone:** M5  
 **Objective:** Invocation context  
 **Governed by:** [`../../DESIGN-LAW.md`](../../DESIGN-LAW.md) and [`../../THESIS.md`](../../THESIS.md)  
