@@ -11,7 +11,18 @@ func (r *Runtime) installDou() error {
 		return fmt.Errorf("runtime: install dou.fs.writeText: %w", err)
 	}
 
+	env := r.vm.NewObject()
+	if err := env.Set("get", r.envGet); err != nil {
+		return fmt.Errorf("runtime: install dou.env.get: %w", err)
+	}
+
 	dou := r.vm.NewObject()
+	if err := dou.Set("args", r.vm.NewArray()); err != nil {
+		return fmt.Errorf("runtime: install dou.args: %w", err)
+	}
+	if err := dou.Set("env", env); err != nil {
+		return fmt.Errorf("runtime: install dou.env: %w", err)
+	}
 	if err := dou.Set("sleep", r.sleep); err != nil {
 		return fmt.Errorf("runtime: install dou.sleep: %w", err)
 	}
@@ -21,5 +32,6 @@ func (r *Runtime) installDou() error {
 	if err := r.vm.Set("dou", dou); err != nil {
 		return fmt.Errorf("runtime: install dou: %w", err)
 	}
+	r.dou = dou
 	return nil
 }
