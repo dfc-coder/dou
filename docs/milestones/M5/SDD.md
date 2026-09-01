@@ -27,7 +27,7 @@ process invocation
          dou.env.get(name)
 ```
 
-M5 adds no process abstraction, configuration framework, environment snapshot, asynchronous mechanism, or production dependency.
+M5 adds no process abstraction, configuration framework, permission layer, environment snapshot, asynchronous mechanism, or production dependency.
 
 The public surface becomes:
 
@@ -109,6 +109,9 @@ Program-argument validation       utf8.ValidString before user execution
 JavaScript representation         ordinary mutable JavaScript Array
 Host argument mutation            none
 Environment implementation        os.LookupEnv
+Environment authority             Dou process environment
+Environment allowlist             none
+Permission filtering              none
 Environment snapshot              none
 Environment enumeration           none
 Environment mutation              none
@@ -351,6 +354,8 @@ There is no:
 ```text
 env map
 environment snapshot
+environment allowlist
+permission table
 keys array
 set function
 delete function
@@ -385,14 +390,19 @@ os.LookupEnv(name)
 
 The implementation calls `os.LookupEnv` directly for every lookup.
 
+There is no permission check before `os.LookupEnv`.
+
+If the named variable is present in the Dou process environment, the program can read it. This includes secrets such as `AWS_SECRET_KEY` if they were provided to or inherited by the Dou process.
+
 M5 does not snapshot the process environment at startup.
 
 This is the simplest complete implementation because:
 
 - the accepted API is named lookup;
+- the Thesis defines the process as the authority boundary;
 - Go already provides named lookup;
 - Dou exposes no environment mutation API;
-- no cache or snapshot is needed for correctness.
+- no permission layer, cache, or snapshot is needed for correctness.
 
 The unset/empty distinction comes directly from the boolean returned by `os.LookupEnv`:
 
@@ -433,7 +443,7 @@ They are validated with `utf8.ValidString` before conversion to a JavaScript str
 
 An invalid host value causes a normal JavaScript `Error` to be thrown synchronously.
 
-The diagnostic identifies the lookup and variable name but does not include the environment value, so a malformed secret is not echoed accidentally.
+The diagnostic identifies the lookup and variable name but does not include the environment value, so malformed configuration is not echoed accidentally.
 
 Example shape:
 
@@ -573,7 +583,7 @@ declare var dou: {
 }
 ```
 
-No declaration generator, schema, Node type, DOM type, or environment index signature is added.
+No declaration generator, schema, Node type, DOM type, environment index signature, or permission type is added.
 
 The declaration remains a small hand-written product contract because the native surface is still small.
 
@@ -603,7 +613,7 @@ internal/runtime/dou.go
 internal/runtime/invocation.go
   - program-argument validation
   - owner-side dou.args installation
-  - dou.env.get implementation
+  - direct dou.env.get → os.LookupEnv implementation
 
 types/dou.d.ts
   - add args and env.get declarations
@@ -622,10 +632,12 @@ cmd/dou/m5_test.go
 internal/runtime/m5_test.go
   - args surface, order, mutation isolation
   - environment present/unset/empty behavior
+  - process secret is readable by name
   - type and Unicode errors
   - invalid program argument UTF-8
   - synchronous behavior
   - absence of env enumeration/mutation
+  - absence of permission filtering
   - module-shared invocation context
 
 internal/runtime/m5_linux_test.go
@@ -670,16 +682,18 @@ imported modules see the same argument values
 ### Environment
 
 ```text
-present variable      → string
-unset variable        → undefined
-set empty variable    → ""
-valid Unicode value   → preserved
-non-string name       → synchronous TypeError
-boxed String name     → synchronous TypeError
-unpaired surrogate    → synchronous RangeError
-invalid UTF-8 value   → synchronous JavaScript Error
+present variable       → string
+process secret by name → string, with no additional permission grant
+unset variable         → undefined
+set empty variable     → ""
+valid Unicode value    → preserved
+non-string name        → synchronous TypeError
+boxed String name      → synchronous TypeError
+unpaired surrogate     → synchronous RangeError
+invalid UTF-8 value    → synchronous JavaScript Error
 get is present
 set/delete/all/keys are absent
+no environment allowlist exists
 ```
 
 ### Lifecycle
@@ -703,46 +717,70 @@ CGO_ENABLED=0 go build ./cmd/dou
 
 ---
 
-## 17. Safe-by-default design
+## 17. Process authority design
 
-### New authority
+The Thesis defines the authority model:
 
-M5 exposes only:
+> **A Dou program is a normal user program with the authority of the process that executes it.**
+
+M5 implements that model directly.
+
+### Environment authority
 
 ```text
-arguments supplied to this program invocation
-named environment values already visible to the host process
+Dou process environment
+          ↓
+   os.LookupEnv(name)
+          ↓
+    TypeScript program
 ```
 
-### Explicitness
+There is no intermediate permission decision.
 
-Arguments are explicitly supplied by the launcher.
+If the Dou process contains:
 
-Environment access requires source code to name the variable:
+```text
+AWS_SECRET_KEY=secret
+```
+
+then:
 
 ```ts
-dou.env.get("API_URL")
+dou.env.get("AWS_SECRET_KEY")
 ```
 
-### No authority widening
-
-M5 does not:
+returns:
 
 ```text
-read additional files
-open network connections
-run subprocesses
-change credentials
-enumerate all environment values
-load .env files automatically
-search for configuration
+"secret"
 ```
 
-### Secret handling
+This is intended behavior, not an authority leak relative to the Dou model.
 
-Environment values are never included in invalid-UTF-8 diagnostics.
+### Named lookup is not a sandbox
 
-M5 does not prevent a program from reading a secret variable that the process already owns and the program explicitly names. The operating system remains the authority boundary defined by the Thesis.
+The absence of `env.keys()` or enumeration keeps M5 small. It does not protect environment values from a program that knows their names.
+
+M5 does not add:
+
+```text
+permission manager
+environment allowlist
+capability grant
+--allow-env
+reduced-authority Run
+sandbox
+```
+
+### Untrusted code
+
+M5 does not make untrusted TypeScript safe to execute.
+
+If code must not access the launching user's secrets, Dou must be executed under an external authority boundary that does not possess those secrets, such as a restricted OS account, container, VM, or other appropriate isolation mechanism.
+
+### Diagnostic handling
+
+Environment values are not included in invalid-UTF-8 diagnostics. This is ordinary diagnostic hygiene, not a permission boundary.
 
 ---
 
@@ -778,6 +816,8 @@ There is:
 ```text
 no environment snapshot
 no environment map copy
+no allowlist
+no permission check
 no cache
 no goroutine
 no channel
@@ -800,6 +840,8 @@ InvocationContext struct exposed throughout runtime
 Environment interface
 EnvironmentProvider
 startup environment snapshot
+permission manager
+environment allowlist
 CLI parsing framework
 configuration schema
 async Process API
@@ -807,7 +849,7 @@ async Process API
 
 All of those can be made to work.
 
-None is required by the accepted behavior.
+None is required by the accepted behavior or the Thesis authority model.
 
 ### Go-aligned solution
 
@@ -822,6 +864,8 @@ unicode/utf8
 Pass the one Run-owned value directly to `Runtime.Run`.
 
 Expose the one environment operation directly from the existing native `dou` namespace.
+
+Let that operation use the environment authority already possessed by the process.
 
 Reuse the existing string boundary instead of inventing another conversion layer.
 
@@ -843,7 +887,7 @@ os.LookupEnv
 string | undefined
 ```
 
-M5 remains synchronous and concrete.
+M5 remains synchronous, concrete, and process-authority preserving.
 
 ### What we are deliberately NOT building
 
@@ -854,6 +898,7 @@ InvocationContext abstraction
 environment snapshot
 environment enumeration
 environment mutation
+environment permission filtering
 dotenv
 CLI parser
 configuration framework
@@ -866,8 +911,9 @@ new dependency
 
 - **Documented Go mechanism:** `os.Args` exposes command-line arguments as `[]string`.
 - **Documented Go mechanism:** `os.LookupEnv` performs named environment lookup and distinguishes absence from an explicitly empty value.
+- **Documented Go model:** ordinary Go code uses the authority of its operating-system process; `os.LookupEnv` has no runtime permission layer.
 - **Existing Dou mechanism:** M3 already owns the strict JavaScript/host Unicode boundary through `primitiveUTF8String` and UTF-8 validation.
-- **Dou inference:** direct Run arguments plus direct named lookup are sufficient to implement the accepted M5 contract without a process abstraction.
+- **Dou inference:** direct Run arguments plus direct named lookup are sufficient to implement M5 without a process, configuration, or permission abstraction.
 
 ### Deviations and justification
 
@@ -884,6 +930,7 @@ M5 implementation must not add:
 - environment enumeration;
 - environment mutation;
 - environment snapshot/caching;
+- environment allowlists or permission filtering;
 - dotenv loading;
 - CLI flag parsing;
 - config-file discovery;
@@ -918,6 +965,8 @@ M5 implementation must not add:
 [ ] JavaScript mutation cannot mutate Go host argument storage
 [ ] dou.env contains only get
 [ ] dou.env.get uses os.LookupEnv directly
+[ ] dou.env.get can read any named variable present in the Dou process environment
+[ ] no additional permission grant or environment allowlist exists
 [ ] unset and empty environment values remain distinct
 [ ] environment names reuse primitiveUTF8String
 [ ] environment values are checked with utf8.ValidString
@@ -926,7 +975,7 @@ M5 implementation must not add:
 [ ] no invocation operation creates Promise/goroutine/liveness work
 [ ] imported modules observe the same Run context
 [ ] types/dou.d.ts exactly matches the runtime surface
-[ ] no process/config/env abstraction is introduced
+[ ] no process/config/env/permission abstraction is introduced
 [ ] no new production dependency is introduced
 [ ] all M0-M4 tests remain green
 [ ] M5 tests are green
@@ -939,7 +988,7 @@ M5 implementation must not add:
 
 ## 22. Final technical rule
 
-> **Invocation configuration is ordinary Run input, not a process framework. Arguments are installed once for the Run; environment values are looked up explicitly when requested.**
+> **Invocation configuration is ordinary Run input under the authority of the process, not a process or permission framework. Arguments are installed once for the Run; environment values are looked up directly when requested.**
 
 Compactly:
 
@@ -954,6 +1003,7 @@ env
 → explicit name
 → existing string boundary
 → os.LookupEnv
+→ process authority
 → string | undefined
 ```
 
