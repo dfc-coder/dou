@@ -3,6 +3,10 @@ declare var console: {
 }
 
 declare var dou: {
+  args: string[]
+  env: {
+    get(name: string): string | undefined
+  }
   sleep(milliseconds: number): Promise<void>
   fs: {
     readText(path: string): Promise<string>
