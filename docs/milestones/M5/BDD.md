@@ -27,7 +27,7 @@ process invocation
          TypeScript program
 ```
 
-M5 does not introduce another execution model, asynchronous mechanism, configuration framework, or Node compatibility surface.
+M5 does not introduce another execution model, asynchronous mechanism, configuration framework, permission model, or Node compatibility surface.
 
 ---
 
@@ -51,6 +51,7 @@ Environment mutation             not provided
 Argument parsing                 not provided
 Dotenv loading                   not provided
 Node process compatibility       not provided
+Permission filtering             not provided
 Access model                     synchronous
 New goroutine                    none
 Promise                          none
@@ -144,9 +145,9 @@ M5 does not introduce a mutable host argument API.
 ## 4. Environment lookup
 
 ```gherkin
-Feature: Read explicitly named environment configuration
+Feature: Read named process environment configuration
   As a TypeScript program
-  I want to read a named environment variable
+  I want to read a named environment variable visible to the Dou process
   So that process configuration can be supplied without a file or compatibility API
 ```
 
@@ -158,6 +159,18 @@ Scenario: Read a configured variable
   When JavaScript evaluates `dou.env.get("API_URL")`
   Then the call returns `"https://example.test"`
 ```
+
+### Scenario: read a process secret by name
+
+```gherkin
+Scenario: Read a secret variable already visible to the process
+  Given the Dou process environment contains `AWS_SECRET_KEY=secret`
+  When JavaScript evaluates `dou.env.get("AWS_SECRET_KEY")`
+  Then the call returns `"secret"`
+  And Dou does not require an additional permission grant
+```
+
+This is deliberate. A Dou program runs with the authority of the process that executes it. Named lookup is an API shape, not a security boundary.
 
 ### Scenario: distinguish unset from empty
 
@@ -185,8 +198,10 @@ Scenario: Environment is not automatically copied into a global object
   Given the process contains environment variables
   When a Dou program starts
   Then those variables are not injected as top-level globals
-  And the program reads a value by explicitly naming it through `dou.env.get`
+  And the program reads a value by naming it through `dou.env.get`
 ```
+
+This limits the API surface. It does not reduce the authority of the program.
 
 ### Scenario: environment enumeration is absent
 
@@ -196,7 +211,7 @@ Scenario: M5 exposes no environment enumeration API
   Then Dou provides no native operation that returns the complete process environment
 ```
 
-A program that needs configuration names must know or define those names explicitly.
+Environment enumeration is absent because M5 does not need it, not because named lookup is a permission mechanism.
 
 ### Scenario: environment mutation is absent
 
@@ -387,57 +402,56 @@ M5 does not add Node `ProcessEnv`, DOM types, a configuration schema system, or 
 
 ---
 
-## 10. Safe-by-default boundary
+## 10. Process authority boundary
 
-M5 introduces read access to invocation arguments and explicitly named process environment values.
+M5 follows the Thesis process-authority rule:
 
-It does not introduce a sandbox or a new authority system.
+> **A Dou program is a normal user program with the authority of the process that executes it.**
 
-The operating system remains the primary authority boundary established by the Thesis.
+M5 does not introduce a sandbox, permission filter, environment allowlist, capability grant, or reduced-authority boundary.
 
-### What new host authority does M5 expose?
+### What host capability does M5 expose?
 
 ```text
 program arguments supplied to this Dou invocation
-a named environment value already visible to the Dou process
+named environment values already visible to the Dou process
 ```
 
-### Is that authority requested explicitly by the program?
+### Which authority does environment lookup use?
 
-- Program arguments are explicitly supplied when the user launches the program.
-- An environment value is observed only when TypeScript names it in `dou.env.get(name)`.
+The authority of the Dou process itself.
 
-### Does Dou broaden operating-system authority implicitly?
+If a variable is present in the process environment and TypeScript names it, Dou may return it.
+
+```text
+process has AWS_SECRET_KEY
+        ↓
+dou.env.get("AWS_SECRET_KEY")
+        ↓
+program receives the value
+```
+
+No additional Dou permission is required.
+
+### Does named lookup reduce authority?
 
 No.
 
-M5 does not read files, open network connections, execute subprocesses, elevate privileges, or access environment data unavailable to the host process.
+`dou.env.get(name)` is the smallest API needed by M5. It is not a security boundary.
 
-### What dangerous behavior could occur through defaults?
+The absence of environment enumeration is likewise a scope decision, not a claim that the program is isolated from secrets.
 
-Automatically injecting or enumerating the complete environment would make secrets easier to observe accidentally and would add capability not required by the milestone.
+### Does Dou widen OS authority?
 
-M5 therefore provides explicit named lookup only.
+No. Dou does not elevate the process or access environment data unavailable to it.
 
-### Can a program read a secret environment variable?
+It exposes a native path for TypeScript to use authority the process already owns.
 
-Yes, if:
+### Untrusted code
 
-1. the variable is present in the Dou process environment; and
-2. the TypeScript program explicitly asks for its name.
+M5 does not make untrusted TypeScript safe to execute.
 
-That is deliberate host-process authority, not hidden widening by Dou.
-
-### Safest complete default
-
-```text
-arguments are visible because they were supplied to the program
-environment access requires an explicit variable name
-no environment enumeration
-no environment mutation
-no automatic .env loading
-no implicit configuration discovery
-```
+If a program should not be able to read process secrets, the launcher must run Dou in an externally restricted environment that does not contain those secrets or uses an appropriate OS/container/VM boundary.
 
 ---
 
@@ -462,11 +476,12 @@ M5 adds no Promise rejection path because it adds no asynchronous operation.
 
 - **Documented Go mechanism:** the standard `os` package exposes process arguments directly through `os.Args`.
 - **Documented Go mechanism:** `os.LookupEnv` performs explicit lookup and distinguishes an unset variable from a variable set to the empty string.
+- **Documented Go model:** a normal Go program executes with the authority of its operating-system process; `os.LookupEnv` does not add a second permission layer.
 - **Dou Design Law:** prefer the simplest complete solution, standard Go primitives, explicit composition, and one obvious native path.
 
 ### Application to this behavior
 
-The requirement is not “implement process APIs.”
+The requirement is not “implement process APIs” or “build a sandbox.”
 
 The requirement is only to let a TypeScript program receive ordinary invocation configuration.
 
@@ -487,7 +502,7 @@ Both operations are synchronous because the underlying process metadata requires
 
 The Go standard-library mechanisms are implementation evidence, not APIs to copy mechanically.
 
-From those mechanisms and the Design Law, Dou infers that M5 should expose small direct primitives rather than a process or configuration framework.
+From those mechanisms, the process-authority rule, and the Design Law, Dou infers that M5 should expose small direct primitives rather than a process, configuration, or permission framework.
 
 Dou removes the runtime-specific CLI prefix from the argument list because `dou`, `run`, and the entry file describe how Dou launches the program, not the arguments of the TypeScript program itself.
 
@@ -503,6 +518,8 @@ ProcessManager
 InvocationContext interface
 Environment provider
 configuration registry
+permission manager
+environment allowlist
 CLI parser
 argument schema
 mutable environment API
@@ -541,7 +558,7 @@ None.
 - binary data;
 - networking;
 - HTTP;
-- permissions or sandbox framework;
+- permissions, sandboxing, environment allowlists, or reduced-authority execution;
 - async wrappers for arguments or environment access;
 - new production dependency;
 - new execution path.
@@ -560,6 +577,8 @@ Those capabilities belong to later roadmap decisions or remain outside the Initi
 [ ] arguments remain strings and are not parsed by Dou
 [ ] JavaScript mutation of dou.args does not mutate host argument storage
 [ ] dou.env.get(name) reads an explicitly named environment value
+[ ] dou.env.get can read any named variable present in the Dou process environment
+[ ] no additional permission grant or environment allowlist is required
 [ ] unset and set-to-empty environment values remain distinguishable
 [ ] no environment enumeration API exists
 [ ] no environment mutation API exists
@@ -574,9 +593,10 @@ Those capabilities belong to later roadmap decisions or remain outside the Initi
 [ ] complete program validation still precedes user execution
 [ ] canonical `types/dou.d.ts` matches the M5 runtime surface
 [ ] no Node process compatibility is introduced
+[ ] no permission/sandbox framework is introduced
 [ ] no dotenv/configuration/CLI parsing framework is introduced
 [ ] no new production dependency is introduced
-[ ] M5 safe-default behavior is documented and tested
+[ ] M5 process-authority behavior is documented and tested
 [ ] all M0-M4 tests remain green
 [ ] M5 behavior tests are green
 ```
@@ -585,14 +605,15 @@ Those capabilities belong to later roadmap decisions or remain outside the Initi
 
 ## 15. Final M5 rule
 
-> **Dou exposes the invocation values a program was given and lets it explicitly look up process configuration. It does not become a process framework.**
+> **Dou exposes the invocation values a program was given and lets it look up environment values already visible to its process. It does not become a process or permission framework.**
 
 Compactly:
 
 ```text
 M5
 → program arguments
-→ named environment lookup
+→ named process-environment lookup
+→ process authority
 → synchronous
-→ explicit
+→ explicit API
 ```
