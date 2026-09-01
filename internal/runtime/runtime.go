@@ -17,6 +17,7 @@ type Runtime struct {
 	stdout           io.Writer
 	errorConstructor goja.Value
 	rangeError       goja.Value
+	dou              *goja.Object
 	run              *runState
 }
 
@@ -87,7 +88,11 @@ func New(stdout io.Writer) (*Runtime, error) {
 }
 
 // Run compiles the complete program before executing any module on the runtime owner.
-func (r *Runtime) Run(program module.Program) error {
+func (r *Runtime) Run(program module.Program, programArgs ...string) error {
+	if err := validateProgramArgs(programArgs); err != nil {
+		return err
+	}
+
 	compiled := make([]*goja.Program, len(program.Modules))
 	for i, m := range program.Modules {
 		p, err := goja.Compile(m.Path, string(m.Code), false)
@@ -104,6 +109,10 @@ func (r *Runtime) Run(program module.Program) error {
 	r.run = state
 
 	err := r.loop.run(func(vm *goja.Runtime) error {
+		if err := r.installRunArgs(programArgs); err != nil {
+			return err
+		}
+
 		exports := make([]goja.Value, len(program.Modules))
 
 		for i, m := range program.Modules {
