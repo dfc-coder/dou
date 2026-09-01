@@ -11,14 +11,14 @@ import (
 	"github.com/dfc-coder/dou/internal/runtime"
 )
 
-const usage = "usage: dou run <file.ts>"
+const usage = "usage: dou run <file.ts> [args...]"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	filename, err := parseArgs(args)
+	filename, programArgs, err := parseArgs(args)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -35,7 +35,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if err := rt.Run(program); err != nil {
+	if err := rt.Run(program, programArgs...); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -43,15 +43,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func parseArgs(args []string) (string, error) {
-	if len(args) != 2 {
-		return "", errors.New(usage)
+func parseArgs(args []string) (filename string, programArgs []string, err error) {
+	if len(args) < 2 {
+		return "", nil, errors.New(usage)
 	}
 	if args[0] != "run" {
-		return "", fmt.Errorf("unknown command %q; %s", args[0], usage)
+		return "", nil, fmt.Errorf("unknown command %q; %s", args[0], usage)
 	}
 	if filepath.Ext(args[1]) != ".ts" {
-		return "", fmt.Errorf("Dou expects a .ts source file; %s", usage)
+		return "", nil, fmt.Errorf("Dou expects a .ts source file; %s", usage)
 	}
-	return args[1], nil
+	return args[1], args[2:], nil
 }
