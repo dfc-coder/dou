@@ -12,11 +12,11 @@ N1  Native synchronous execution proof        DONE
 N2  Native modules                            DONE
 N3  Native runtime semantics                  DONE
 N4  Native async                              DONE
-N5  Host parity / M0-M5 parity               NEXT
-N6  Remove JavaScript dependencies            PENDING
+N5  Host parity / M0-M5 parity               DONE
+N6  Remove JavaScript dependencies            NEXT
 ```
 
-The CLI still uses the bootstrap path. This branch is intentionally **not merge-ready** until N5/N6 satisfy the merge gate.
+The CLI now uses the native path. This branch remains intentionally **not merge-ready** until N6 removes the bootstrap JavaScript implementation and dependencies.
 
 ## Goal
 
@@ -37,6 +37,8 @@ Go / OS
 The transition must not create a permanent multi-engine runtime.
 
 ## Current bootstrap core
+
+The old bootstrap implementation still exists in the branch only as code awaiting deletion in N6. It is no longer the CLI execution path.
 
 ```text
 .ts
@@ -251,11 +253,9 @@ Output:
 
 The native runtime keeps user TypeScript execution under one execution owner. Promise reactions are queued as Dou-owned microtasks; no goroutine executes TypeScript program state.
 
-N4 deliberately does not claim native host-work parity. Timer/filesystem liveness, cancellation and stale-completion isolation remain N5 because they require reconnecting the existing Go host boundary to the native Promise scheduler.
+## N5 — Host parity — DONE
 
-## N5 — Host parity — NEXT
-
-Reconnect native execution to:
+The native runtime now owns the M0-M5 host boundary used by the product CLI:
 
 ```text
 dou.sleep
@@ -265,20 +265,38 @@ dou.args
 dou.env.get
 ```
 
-Preserve:
+Preserved and verified:
 
 ```text
-UTF-8 text behavior
-process authority
+UTF-8 program-argument validation
+process environment lookup
+process working-directory filesystem authority
+UTF-8 text file reads
+text file writes
 host-work liveness
-fatal-run cancellation
-failed-run stale-completion isolation
-single execution ownership
+zero-delay Promise ordering
+multiple outstanding host operations
+fatal-run timer cancellation
+completion posting back to the execution owner
+Promise rejection propagation for host failures
+whole-program validation before side effects
 ```
 
-N5 is complete when accepted M0-M5 end-to-end behavior is green on the native path and the CLI can use that path without falling back to Goja.
+The CLI now executes:
 
-## N6 — Remove JavaScript execution dependencies
+```text
+dou run main.ts
+  ↓
+module.BuildNativeChecked
+  ↓
+runtime.RunNative
+```
+
+There is no fallback or engine selector. Existing M0-M5 CLI tests and all four self-contained CI smoke tests now run through the native TypeScript path and are green, together with the race detector and Pure Go build.
+
+N5 also restored Dou-owned program-contract failures that must happen before execution, including top-level await rejection and mutable runtime export rejection.
+
+## N6 — Remove JavaScript execution dependencies — NEXT
 
 Delete bootstrap-only code and these direct dependencies:
 
@@ -322,16 +340,16 @@ Temporary `Native*` names may exist only on the transition branch while bootstra
 ## Merge gate
 
 ```text
-[ ] accepted M0-M5 user-visible tests pass on native execution
-[ ] CLI uses only native execution
-[ ] no alternate engine/backend selector exists
+[x] accepted M0-M5 user-visible tests pass on native execution
+[x] CLI uses only native execution
+[x] no alternate engine/backend selector exists
 [ ] JavaScript generation path deleted
 [ ] JavaScript AST path deleted
 [ ] Goja runtime path deleted
 [ ] Goja/esbuild/tdewolff direct dependencies deleted
-[ ] Pure Go build remains green
-[ ] race tests remain green
-[ ] README/THESIS/Design Law match implementation
+[x] Pure Go build remains green
+[x] race tests remain green
+[ ] README/THESIS/Design Law match final implementation after bootstrap deletion
 ```
 
 ## Deliberately deferred
