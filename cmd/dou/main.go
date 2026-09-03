@@ -24,7 +24,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	program, err := module.BuildNative(filename)
+	program, err := module.BuildNativeChecked(filename)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
