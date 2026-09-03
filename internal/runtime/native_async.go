@@ -36,9 +36,7 @@ type nativePromise struct {
 }
 
 func (r *nativeRuntime) newPromise() *nativePromise {
-	promise := &nativePromise{runtime: r, state: nativePromisePending}
-	r.promises = append(r.promises, promise)
-	return promise
+	return &nativePromise{runtime: r, state: nativePromisePending}
 }
 
 func nativePromiseValue(promise *nativePromise) NativeValue {
@@ -51,18 +49,24 @@ func (r *nativeRuntime) queueMicrotask(task func() error) {
 
 func (r *nativeRuntime) drainMicrotasks() error {
 	for len(r.microtasks) > 0 {
-		task := r.microtasks[0]
-		copy(r.microtasks, r.microtasks[1:])
-		r.microtasks = r.microtasks[:len(r.microtasks)-1]
-		if err := task(); err != nil {
-			return err
+		tasks := r.microtasks
+		r.microtasks = nil
+		for _, task := range tasks {
+			if err := task(); err != nil {
+				return err
+			}
 		}
 	}
+
+	// r.promises is intentionally only the current unhandled-rejection
+	// candidate set. Settled/handled promises are not retained by the runtime.
 	for _, promise := range r.promises {
 		if promise.state == nativePromiseRejected && !promise.handled {
+			r.promises = nil
 			return fmt.Errorf("unhandled promise rejection: %s", nativeString(promise.result))
 		}
 	}
+	r.promises = nil
 	return nil
 }
 
@@ -72,7 +76,11 @@ func (r *nativeRuntime) settlePromise(promise *nativePromise, state nativePromis
 	}
 	promise.state = state
 	promise.result = value
-	reactions := append([]nativePromiseReaction(nil), promise.reactions...)
+	if state == nativePromiseRejected {
+		r.promises = append(r.promises, promise)
+	}
+
+	reactions := promise.reactions
 	promise.reactions = nil
 	for _, reaction := range reactions {
 		reaction := reaction
