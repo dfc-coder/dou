@@ -95,3 +95,7 @@ permanent dual test matrix
 
 ### Deviations
 - None.
+
+## Result
+
+The N0-N6 correction is complete. The repository now has one TypeScript-native execution path and the capability roadmap resumes at M6.
