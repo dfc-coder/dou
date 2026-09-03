@@ -29,13 +29,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-
-	rt, err := runtime.New(stdout)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if err := rt.Run(program, programArgs...); err != nil {
+	if err := runtime.Run(program, stdout, programArgs...); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}

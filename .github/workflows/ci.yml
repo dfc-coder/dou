@@ -16,11 +16,30 @@ jobs:
         with:
           go-version: '1.25.x'
           cache: true
+      - name: Install pinned Microsoft native TypeScript frontend
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          mkdir -p "$RUNNER_TEMP/dou-tools"
+          GOBIN="$RUNNER_TEMP/dou-tools" go install github.com/microsoft/TypeScript/tsc/cmd/tsc@cf7b9361a33fa0c8e1afa3cf45fde29c9ab23ec0
+          test -x "$RUNNER_TEMP/dou-tools/tsc"
+          echo "DOU_TYPESCRIPT_COMPILER=$RUNNER_TEMP/dou-tools/tsc" >> "$GITHUB_ENV"
       - name: Go format
         run: |
           files=$(gofmt -l .)
           if [ -n "$files" ]; then
             gofmt -d $files
+            exit 1
+          fi
+      - name: Native TypeScript dependency guard
+        run: |
+          forbidden='github.com/(dop251/goja|evanw/esbuild|tdewolff/parse)'
+          if grep -Eq "$forbidden" go.mod; then
+            echo "forbidden JavaScript execution dependency found in go.mod"
+            exit 1
+          fi
+          if grep -R -nE --include='*.go' "$forbidden" cmd internal; then
+            echo "forbidden JavaScript execution dependency imported by Go source"
             exit 1
           fi
       - name: Test
@@ -31,7 +50,7 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: go build ./cmd/dou
-      - name: Self-contained TypeScript module smoke test
+      - name: TypeScript module smoke test
         run: |
           mkdir -p "$RUNNER_TEMP/dou-smoke"
           cat > "$RUNNER_TEMP/dou-smoke/message.ts" <<'TS'
@@ -43,7 +62,7 @@ jobs:
           TS
           output=$(PATH=/nonexistent ./dou run "$RUNNER_TEMP/dou-smoke/main.ts")
           test "$output" = "hello world"
-      - name: Self-contained TypeScript async smoke test
+      - name: TypeScript async smoke test
         run: |
           mkdir -p "$RUNNER_TEMP/dou-async-smoke"
           cat > "$RUNNER_TEMP/dou-async-smoke/main.ts" <<'TS'
@@ -56,7 +75,25 @@ jobs:
           TS
           output=$(PATH=/nonexistent ./dou run "$RUNNER_TEMP/dou-async-smoke/main.ts")
           test "$output" = $'before\nafter'
-      - name: Self-contained TypeScript file I/O smoke test
+      - name: TypeScript top-level await smoke test
+        run: |
+          mkdir -p "$RUNNER_TEMP/dou-tla-smoke"
+          printf 'hello from tla' > "$RUNNER_TEMP/dou-tla-smoke/input.txt"
+          cat > "$RUNNER_TEMP/dou-tla-smoke/reader.ts" <<'TS'
+          export async function read(path: string): Promise<string> {
+            return await dou.fs.readText(path)
+          }
+          TS
+          cat > "$RUNNER_TEMP/dou-tla-smoke/main.ts" <<'TS'
+          import { read } from "./reader.ts"
+          console.log(await read("./input.txt"))
+          TS
+          (
+            cd "$RUNNER_TEMP/dou-tla-smoke"
+            output=$(PATH=/nonexistent "$GITHUB_WORKSPACE/dou" run main.ts)
+            test "$output" = "hello from tla"
+          )
+      - name: TypeScript file I/O smoke test
         run: |
           mkdir -p "$RUNNER_TEMP/dou-fs-smoke"
           printf 'hello file io' > "$RUNNER_TEMP/dou-fs-smoke/input.txt"
@@ -74,7 +111,7 @@ jobs:
             test "$output" = "hello file io"
             cmp input.txt output.txt
           )
-      - name: Self-contained invocation context smoke test
+      - name: TypeScript invocation context smoke test
         env:
           DOU_M5_SMOKE: from-env
         run: |
