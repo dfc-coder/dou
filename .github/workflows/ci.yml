@@ -123,6 +123,24 @@ jobs:
             test "$output" = "hello file io"
             cmp input.txt output.txt
           )
+      - name: TypeScript binary file I/O smoke test
+        run: |
+          mkdir -p "$RUNNER_TEMP/dou-binary-smoke"
+          printf '\x00\xff\x80\x01' > "$RUNNER_TEMP/dou-binary-smoke/input.bin"
+          cat > "$RUNNER_TEMP/dou-binary-smoke/main.ts" <<'TS'
+          async function main() {
+            const data = await dou.fs.readFile("./input.bin")
+            console.log(data instanceof Uint8Array, data.length, data[0], data[1], data[2], data[3])
+            await dou.fs.writeFile("./output.bin", data)
+          }
+          main()
+          TS
+          (
+            cd "$RUNNER_TEMP/dou-binary-smoke"
+            output=$(PATH=/nonexistent "$GITHUB_WORKSPACE/dou" run main.ts)
+            test "$output" = "true 4 0 255 128 1"
+            cmp input.bin output.bin
+          )
       - name: TypeScript invocation context smoke test
         env:
           DOU_M5_SMOKE: from-env
