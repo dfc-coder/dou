@@ -761,7 +761,7 @@ func (f *nativeFrame) storeIndex(value, index, assigned NativeValue) error {
 		}
 		for len(value.Array.elements) <= i {
 			value.Array.elements = append(value.Array.elements, NativeValue{Kind: NativeUndefined})
-			}
+		}
 		value.Array.elements[i] = assigned
 		return nil
 	case NativeObjectValue:
