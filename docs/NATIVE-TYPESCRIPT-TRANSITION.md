@@ -11,8 +11,8 @@ N0  Canonical native-TypeScript invariant     DONE
 N1  Native synchronous execution proof        DONE
 N2  Native modules                            DONE
 N3  Native runtime semantics                  DONE
-N4  Native async                              NEXT
-N5  Host parity / M0-M5 parity               PENDING
+N4  Native async                              DONE
+N5  Host parity / M0-M5 parity               NEXT
 N6  Remove JavaScript dependencies            PENDING
 ```
 
@@ -194,25 +194,66 @@ try {
 
 The implementation remains deliberately bounded to behavior needed by Dou's accepted contract. N3 does not introduce a general ECMAScript engine, JIT, compiler framework, custom GC, or Node compatibility.
 
-## N4 — Native async — NEXT
+## N4 — Native async — DONE
 
-Regain accepted M2 behavior:
+Dou now owns the async language behavior used by the accepted M2 contract instead of delegating Promise jobs and continuation state to Goja.
+
+Implemented and verified:
 
 ```text
-Promise state
+native Promise state: pending / fulfilled / rejected
 then
 catch
+Promise.resolve
+Promise.reject
 Promise.all
-async function
-await suspension/resume
-continuation ordering
-unhandled rejection propagation
-fatal-run teardown
+async function declarations
+await suspension and frame resume
+Promise adoption / chaining
+microtask-style continuation ordering
+rejected await routed through try / catch
+handled continuation failures
+unhandled rejection propagation to RunNative
 ```
 
-N4 must reuse the existing Go host-work lifecycle where it remains valid while replacing Goja Promise jobs and continuations with Dou-owned state.
+Representative native ordering proof:
 
-## N5 — Host parity
+```ts
+console.log("A")
+Promise.resolve().then(() => console.log("C"))
+console.log("B")
+```
+
+Output:
+
+```text
+A
+B
+C
+```
+
+Representative suspension/resume proof:
+
+```ts
+async function answer() {
+  const value = await Promise.resolve(20)
+  return value + 22
+}
+
+answer().then(value => console.log(value))
+```
+
+Output:
+
+```text
+42
+```
+
+The native runtime keeps user TypeScript execution under one execution owner. Promise reactions are queued as Dou-owned microtasks; no goroutine executes TypeScript program state.
+
+N4 deliberately does not claim native host-work parity. Timer/filesystem liveness, cancellation and stale-completion isolation remain N5 because they require reconnecting the existing Go host boundary to the native Promise scheduler.
+
+## N5 — Host parity — NEXT
 
 Reconnect native execution to:
 
@@ -224,9 +265,18 @@ dou.args
 dou.env.get
 ```
 
-Preserve UTF-8 behavior, process authority, liveness and failed-run isolation.
+Preserve:
 
-N5 is complete when accepted M0-M5 end-to-end behavior is green on the native path.
+```text
+UTF-8 text behavior
+process authority
+host-work liveness
+fatal-run cancellation
+failed-run stale-completion isolation
+single execution ownership
+```
+
+N5 is complete when accepted M0-M5 end-to-end behavior is green on the native path and the CLI can use that path without falling back to Goja.
 
 ## N6 — Remove JavaScript execution dependencies
 
