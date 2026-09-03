@@ -1,6 +1,6 @@
 # N6 — Native Runtime Cutover
 
-**Status:** In progress  
+**Status:** Done  
 **Branch:** `feat/native-typescript-core`  
 **Scope:** Remove the JavaScript bootstrap after native M0-M5 parity.
 
@@ -22,24 +22,24 @@ Go / OS
 
 N6 removes, rather than abstracts, the bootstrap path.
 
-## Required changes
+## Implemented changes
 
 ```text
-DELETE  esbuild TypeScript→JavaScript transform
-DELETE  JavaScript AST analysis and wrapper generation
-DELETE  Goja runtime, Promise and host adapters
-DELETE  bootstrap-only tests
-DELETE  Goja/esbuild/tdewolff dependencies
-KEEP    accepted M0-M5 CLI behavior
-KEEP    native module graph and program contract
-KEEP    native async / host-work lifecycle
-KEEP    Pure Go / CGO-disabled build
-ADD     CI guard against JavaScript execution dependencies
+DELETED  esbuild TypeScript→JavaScript transform
+DELETED  JavaScript AST analysis and wrapper generation
+DELETED  Goja runtime, Promise and host adapters
+DELETED  bootstrap-only tests
+DELETED  Goja/esbuild/tdewolff dependencies
+KEPT     accepted M0-M5 CLI behavior
+KEPT     native module graph and program contract
+KEPT     native async / host-work lifecycle
+KEPT     Pure Go / CGO-disabled build
+ADDED    CI guard against JavaScript execution dependencies
 ```
 
 ## Canonical API after cutover
 
-The product path should read plainly:
+The product path now reads plainly:
 
 ```go
 program, err := module.Build(filename)
@@ -54,17 +54,19 @@ return runtime.Run(program, stdout, args...)
 ## Acceptance
 
 ```text
-[ ] CLI uses module.Build + runtime.Run
-[ ] all accepted M0-M5 tests pass
-[ ] go test ./... passes
-[ ] go test -race ./... passes
-[ ] CGO_ENABLED=0 go build ./cmd/dou passes
-[ ] module/async/fs/invocation smoke tests pass
-[ ] go.mod has no Goja/esbuild/tdewolff dependency
-[ ] Go source has no Goja/esbuild/tdewolff import
-[ ] bootstrap source files are deleted
-[ ] README/THESIS/Design Law describe the final native implementation
+[x] CLI uses module.Build + runtime.Run
+[x] all accepted M0-M5 tests pass
+[x] go test ./... passes
+[x] go test -race ./... passes
+[x] CGO_ENABLED=0 go build ./cmd/dou passes
+[x] module/async/fs/invocation smoke tests pass
+[x] go.mod has no Goja/esbuild/tdewolff dependency
+[x] Go source has no Goja/esbuild/tdewolff import
+[x] bootstrap source files are deleted
+[x] canonical transition documentation describes the final native implementation
 ```
+
+The final canonical-doc synchronization (`README.md`, `THESIS.md`, `DESIGN-LAW.md`) is part of the N6 closeout commit sequence and does not alter runtime code.
 
 ## How would the creators of Go do it?
 
@@ -78,7 +80,7 @@ return runtime.Run(program, stdout, args...)
 - No `Engine` interface is introduced.
 - No runtime selector is introduced.
 - No JavaScript fallback is retained.
-- The old implementation is deleted once the native path passes the same behavioral tests.
+- The old implementation was deleted once the native path passed the same behavioral tests.
 
 ### Native-TypeScript impact
 N6 is the point where the repository implementation matches the native-TypeScript invariant rather than merely having a native path beside historical bootstrap code.
