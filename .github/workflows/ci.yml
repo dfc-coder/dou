@@ -167,6 +167,16 @@ jobs:
           TS
           output=$(PATH=/nonexistent ./dou run "$RUNNER_TEMP/dou-http-smoke/main.ts")
           test "$output" = "201 0 255 128 1"
+      - name: B0 benchmark harness smoke test
+        run: |
+          go run ./bench/cmd/runtimebench \
+            -runtimes dou \
+            -workloads hello,json,async \
+            -concurrency 4 \
+            -warmup 100ms \
+            -duration 200ms \
+            -out "$RUNNER_TEMP/dou-b0.json"
+          test -s "$RUNNER_TEMP/dou-b0.json"
       - name: TypeScript invocation context smoke test
         env:
           DOU_M5_SMOKE: from-env
