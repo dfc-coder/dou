@@ -39,19 +39,20 @@ const (
 	TypeScriptKindNodeList                 TypeScriptSyntaxKind = math.MaxUint32
 )
 
+// The pinned Microsoft encoder stores ProtocolVersion in the high byte of
+// HeaderOffsetMetadata. Its own decoder reads HeaderOffsetMetadata+3.
+const typeScriptHeaderProtocolVersion = 3
+
 const (
 	typeScriptASTProtocolVersion = 8
 	typeScriptASTHeaderSize      = 44
 	typeScriptASTNodeSize        = 28
 
-	// The pinned Microsoft encoder stores ProtocolVersion in the high byte of
-	// HeaderOffsetMetadata. Its own decoder reads HeaderOffsetMetadata+3.
-	typeScriptHeaderProtocolVersion = 3
-	typeScriptHeaderStringOffsets    = 24
-	typeScriptHeaderStringData       = 28
-	typeScriptHeaderExtendedData     = 32
-	typeScriptHeaderStructured       = 36
-	typeScriptHeaderNodes            = 40
+	typeScriptHeaderStringOffsets = 24
+	typeScriptHeaderStringData    = 28
+	typeScriptHeaderExtendedData  = 32
+	typeScriptHeaderStructured    = 36
+	typeScriptHeaderNodes         = 40
 
 	typeScriptNodeKind   = 0
 	typeScriptNodePos    = 4
