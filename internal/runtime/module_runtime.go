@@ -24,7 +24,12 @@ func runProgram(program module.NativeProgram, stdout io.Writer, programArgs ...s
 
 	for i := range program.Modules {
 		m := &program.Modules[i]
+		importLocals := make([]string, len(m.Imports))
+		for j := range m.Imports {
+			importLocals[j] = m.Imports[j].Local
+		}
 		env := newNativeEnv(nil)
+		env.applySlotLayout(newNativeSlotLayout(importLocals, m.Code))
 		for _, imp := range m.Imports {
 			if imp.Dependency < 0 || imp.Dependency >= i {
 				return fmt.Errorf("%s: native runtime: invalid import dependency %d", m.Path, imp.Dependency)
