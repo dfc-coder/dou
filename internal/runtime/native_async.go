@@ -179,6 +179,7 @@ func isNativeAsyncFunction(function *nativeFunction) bool {
 func (f *nativeFrame) startAsyncFunction(function *nativeFunction, args []NativeValue) (NativeValue, error) {
 	completion := f.runtime.newPromise()
 	env := newNativeEnv(function.closure)
+	env.applySlotLayout(function.layout)
 	for i, name := range function.params {
 		value := NativeValue{Kind: NativeUndefined}
 		if i < len(args) {
