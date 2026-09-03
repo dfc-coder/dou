@@ -24,12 +24,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	program, err := module.BuildNativeChecked(filename)
+	program, err := module.Build(filename)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if err := runtime.RunNative(program, stdout, programArgs...); err != nil {
+	if err := runtime.Run(program, stdout, programArgs...); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
