@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestBuildRejectsDefaultImport(t *testing.T) {
+func TestBuildRejectsDefaultImportUntilLoweringSupportsIt(t *testing.T) {
 	dir := t.TempDir()
 	writeNativeFile(t, filepath.Join(dir, "value.ts"), `export const value = 42`)
 	entry := filepath.Join(dir, "main.ts")
@@ -14,11 +14,11 @@ func TestBuildRejectsDefaultImport(t *testing.T) {
 
 	_, err := Build(entry)
 	if err == nil {
-		t.Fatal("Build() error = nil, want default import failure")
+		t.Fatal("Build() error = nil, want current lowering-gap failure")
 	}
 }
 
-func TestBuildRejectsAbsoluteImport(t *testing.T) {
+func TestBuildRejectsAbsoluteImportUntilLoweringSupportsIt(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "value.ts")
 	writeNativeFile(t, target, `export const value = 42`)
@@ -27,11 +27,11 @@ func TestBuildRejectsAbsoluteImport(t *testing.T) {
 
 	_, err := Build(entry)
 	if err == nil || !strings.Contains(err.Error(), "relative") {
-		t.Fatalf("Build() error = %v, want absolute import failure", err)
+		t.Fatalf("Build() error = %v, want current absolute-import lowering gap", err)
 	}
 }
 
-func TestBuildRejectsDynamicImport(t *testing.T) {
+func TestBuildRejectsDynamicImportUntilLoweringSupportsIt(t *testing.T) {
 	dir := t.TempDir()
 	writeNativeFile(t, filepath.Join(dir, "value.ts"), `export const value = 42`)
 	entry := filepath.Join(dir, "main.ts")
@@ -39,20 +39,16 @@ func TestBuildRejectsDynamicImport(t *testing.T) {
 
 	_, err := Build(entry)
 	if err == nil {
-		t.Fatal("Build() error = nil, want dynamic import failure")
+		t.Fatal("Build() error = nil, want current dynamic-import lowering gap")
 	}
 }
 
-func TestBuildRejectsTopLevelAwait(t *testing.T) {
+func TestBuildAllowsTopLevelAwait(t *testing.T) {
 	entry := filepath.Join(t.TempDir(), "main.ts")
 	writeNativeFile(t, entry, `const value = await Promise.resolve(42); console.log(value)`)
 
-	_, err := Build(entry)
-	if err == nil {
-		t.Fatal("Build() error = nil, want top-level await failure")
-	}
-	if !strings.Contains(err.Error(), "top-level await is not supported by Dou") {
-		t.Fatalf("Build() error = %q, want Dou-owned top-level await failure", err)
+	if _, err := Build(entry); err != nil {
+		t.Fatalf("Build() error = %v, want top-level await accepted", err)
 	}
 }
 
