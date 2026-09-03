@@ -10,7 +10,7 @@ const (
 	TypeScriptKindTemplateTail                  TypeScriptSyntaxKind = 17
 	TypeScriptKindDotDotDotToken                TypeScriptSyntaxKind = 25
 	TypeScriptKindQuestionDotToken              TypeScriptSyntaxKind = 28
-	TypeScriptKindLessThanToken                 TypeScriptSyntaxKind = 30
+	TypeScriptKindLessThanToken                 TypeScriptSyntaxKind = 29
 	TypeScriptKindGreaterThanToken              TypeScriptSyntaxKind = 31
 	TypeScriptKindLessThanEqualsToken           TypeScriptSyntaxKind = 32
 	TypeScriptKindGreaterThanEqualsToken        TypeScriptSyntaxKind = 33
