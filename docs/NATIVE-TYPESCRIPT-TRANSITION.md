@@ -4,6 +4,20 @@
 **Branch:** `feat/native-typescript-core`  
 **Governed by:** [`THESIS.md`](THESIS.md) and [`DESIGN-LAW.md`](DESIGN-LAW.md)
 
+## Progress
+
+```text
+N0  Canonical native-TypeScript invariant     DONE
+N1  Native synchronous execution proof        DONE
+N2  Native modules                            NEXT
+N3  Native runtime semantics                  PENDING
+N4  Native async                              PENDING
+N5  Host parity / M0-M5 parity               PENDING
+N6  Remove JavaScript dependencies            PENDING
+```
+
+N1 is a transition proof only. The CLI still uses the bootstrap path and this branch is intentionally **not merge-ready** until N5/N6 satisfy the merge gate.
+
 ## Goal
 
 Replace the bootstrap JavaScript execution core while preserving the accepted M0-M5 product behavior.
@@ -81,9 +95,9 @@ Goja values / objects / promises
 
 ## Transition checkpoints
 
-### N0 — Canonical invariant
+### N0 — Canonical invariant — DONE
 
-Done when:
+Completed:
 
 ```text
 THESIS.md states TS → Dou → Go
@@ -91,11 +105,27 @@ DESIGN-LAW.md prohibits JS-engine canonical execution
 README reflects the native target
 ```
 
-No product code is required for N0.
+No product code was required for N0.
 
-### N1 — Native synchronous execution proof
+### N1 — Native synchronous execution proof — DONE
 
-Required proof:
+Implemented on the transition branch:
+
+```text
+internal/frontend/native.go
+  native lexer/parser for the first accepted subset
+
+internal/module/native.go
+  lowers parsed TypeScript to Dou instructions
+
+internal/runtime/native.go
+  executes those instructions with Dou-owned values
+
+internal/runtime/native_test.go
+  proves native execution
+```
+
+Proof:
 
 ```ts
 const x: number = 20
@@ -103,13 +133,13 @@ const y: number = 22
 console.log(x + y)
 ```
 
-Expected:
+Expected and verified output:
 
 ```text
 42
 ```
 
-Required path:
+The proof path is:
 
 ```text
 TypeScript source
@@ -123,18 +153,29 @@ native runtime
 stdout
 ```
 
-Forbidden in this proof:
+The N1 path imports none of:
 
 ```text
 esbuild
-JavaScript output
-JavaScript AST
+JavaScript AST packages
 Goja
 ```
 
-The proof may coexist with the bootstrap path only on the transition branch. No engine interface, selector or public flag is introduced.
+A second proof covers native string concatenation.
 
-### N2 — Native modules
+The branch CI remains green with:
+
+```text
+gofmt
+go test ./...
+go test -race ./...
+CGO_ENABLED=0 go build ./cmd/dou
+existing bootstrap smoke tests
+```
+
+The proof coexists with the bootstrap path only on this transition branch. No engine interface, selector or public flag exists.
+
+### N2 — Native modules — NEXT
 
 Regain M1 behavior:
 
@@ -151,6 +192,8 @@ initialize once
 ```
 
 Reuse the current graph policy and replace JS-AST/wrapper mechanics.
+
+N2 must extend the existing native parser rather than adding a second parser.
 
 ### N3 — Native runtime semantics
 
@@ -273,9 +316,9 @@ Merge requires:
 [ ] JavaScript AST path deleted
 [ ] Goja runtime path deleted
 [ ] Goja/esbuild/tdewolff direct dependencies deleted
-[ ] Pure Go build remains green
-[ ] race tests remain green
-[ ] README/THESIS/Design Law match implementation
+[x] Pure Go build remains green during transition
+[x] race tests remain green during transition
+[x] README/THESIS/Design Law match target architecture
 ```
 
 ## Deliberately deferred
