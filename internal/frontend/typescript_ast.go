@@ -39,20 +39,19 @@ const (
 	TypeScriptKindNodeList                 TypeScriptSyntaxKind = math.MaxUint32
 )
 
-// The pinned Microsoft encoder stores ProtocolVersion in the high byte of
-// HeaderOffsetMetadata. Its own decoder reads HeaderOffsetMetadata+3.
-const typeScriptHeaderProtocolVersion = 3
-
 const (
 	typeScriptASTProtocolVersion = 8
 	typeScriptASTHeaderSize      = 44
 	typeScriptASTNodeSize        = 28
 
-	typeScriptHeaderStringOffsets = 24
-	typeScriptHeaderStringData    = 28
-	typeScriptHeaderExtendedData  = 32
-	typeScriptHeaderStructured    = 36
-	typeScriptHeaderNodes         = 40
+	// The pinned Microsoft encoder stores ProtocolVersion in the high byte of
+	// HeaderOffsetMetadata. Its own decoder reads HeaderOffsetMetadata+3.
+	typeScriptHeaderProtocolVersion = 3
+	typeScriptHeaderStringOffsets   = 24
+	typeScriptHeaderStringData      = 28
+	typeScriptHeaderExtendedData    = 32
+	typeScriptHeaderStructured      = 36
+	typeScriptHeaderNodes           = 40
 
 	typeScriptNodeKind   = 0
 	typeScriptNodePos    = 4
@@ -200,7 +199,7 @@ func decodeTypeScriptSourceFile(data []byte) (*TypeScriptSourceFile, error) {
 		nodesAt <= len(data)) {
 		return nil, errors.New("typescript frontend: invalid SourceFile AST section offsets")
 	}
-	if (stringDataAt-stringOffsetsAt)%4 != 0 {
+	if (stringDataAt-stringOffsetsAt)%8 != 0 {
 		return nil, errors.New("typescript frontend: invalid SourceFile string-offset table")
 	}
 	if (len(data)-nodesAt)%typeScriptASTNodeSize != 0 {
@@ -216,8 +215,12 @@ func decodeTypeScriptSourceFile(data []byte) (*TypeScriptSourceFile, error) {
 		stringOffsets[i] = readTypeScriptUint32(data, stringOffsetsAt+i*4)
 	}
 	stringData := data[stringDataAt:extendedDataAt]
-	for i := 0; i < len(stringOffsets)-1; i++ {
-		if stringOffsets[i] > stringOffsets[i+1] || int(stringOffsets[i+1]) > len(stringData) {
+	// Microsoft stores independent [start,end] pairs. Pairs are not globally
+	// monotonic because node strings may point back into the original file text.
+	for i := 0; i < len(stringOffsets); i += 2 {
+		start := stringOffsets[i]
+		end := stringOffsets[i+1]
+		if start > end || int(end) > len(stringData) {
 			return nil, errors.New("typescript frontend: invalid SourceFile string boundaries")
 		}
 	}
@@ -270,8 +273,7 @@ func decodeTypeScriptSourceFile(data []byte) (*TypeScriptSourceFile, error) {
 	fileNameIndex := readTypeScriptUint32(extendedData, extendedOffset+4)
 	pathIndex := readTypeScriptUint32(extendedData, extendedOffset+8)
 
-	var err error
-	view.Text, err = view.stringAt(textIndex)
+	view.Text, err := view.stringAt(textIndex)
 	if err != nil {
 		return nil, fmt.Errorf("typescript frontend: SourceFile text: %w", err)
 	}
@@ -379,14 +381,14 @@ func typeScriptUTF16ToByteOffset(text string, position int) (int, error) {
 		if units == position {
 			return byteOffset, nil
 		}
-		width := 1
-		if r > 0xffff {
-			width = 2
+		if r <= 0xffff {
+			units++
+		} else {
+			units += 2
 		}
-		if units+width > position {
+		if units > position {
 			return 0, fmt.Errorf("UTF-16 position %d splits a surrogate pair", position)
 		}
-		units += width
 	}
 	if units == position {
 		return len(text), nil
