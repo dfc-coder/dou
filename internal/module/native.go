@@ -19,16 +19,34 @@ const (
 	NativePushUndefined
 	NativeLoadLocal
 	NativeStoreLocal
+	NativeAssignLocal
+	NativeMakeArray
+	NativeMakeObject
 	NativeLoadProperty
+	NativeStoreProperty
+	NativeLoadIndex
+	NativeStoreIndex
 	NativeMakeFunction
 	NativeMakeClass
 	NativeCall
+	NativeConstruct
 	NativeAdd
 	NativeSubtract
 	NativeMultiply
 	NativeDivide
+	NativeStrictEqual
+	NativeStrictNotEqual
+	NativeInstanceOf
+	NativeTypeOf
+	NativeNot
+	NativeNegate
 	NativeConsoleLog
 	NativePop
+	NativeTryStart
+	NativeTryEnd
+	NativeJump
+	NativeBindCaught
+	NativeThrow
 	NativeReturnValue
 	NativeReturn
 )
@@ -376,6 +394,14 @@ func (c *nativeCompiler) statement(stmt frontend.Statement) error {
 		}
 		c.emit(NativeInstruction{Op: NativeReturnValue})
 		return nil
+	case frontend.ThrowStmt:
+		if err := c.expression(s.Value); err != nil {
+			return err
+		}
+		c.emit(NativeInstruction{Op: NativeThrow})
+		return nil
+	case frontend.TryCatchStmt:
+		return c.tryCatch(s)
 	case frontend.ExprStmt:
 		if call, ok := s.Expr.(frontend.CallExpr); ok && isConsoleLog(call.Callee) {
 			for _, arg := range call.Args {
@@ -396,6 +422,29 @@ func (c *nativeCompiler) statement(stmt frontend.Statement) error {
 	}
 }
 
+func (c *nativeCompiler) tryCatch(stmt frontend.TryCatchStmt) error {
+	tryIndex := len(c.code)
+	c.emit(NativeInstruction{Op: NativeTryStart})
+	for _, nested := range stmt.TryBody {
+		if err := c.statement(nested); err != nil {
+			return err
+		}
+	}
+	c.emit(NativeInstruction{Op: NativeTryEnd})
+	jumpIndex := len(c.code)
+	c.emit(NativeInstruction{Op: NativeJump})
+	catchIndex := len(c.code)
+	c.code[tryIndex].Index = catchIndex
+	c.emit(NativeInstruction{Op: NativeBindCaught, Text: stmt.CatchName})
+	for _, nested := range stmt.CatchBody {
+		if err := c.statement(nested); err != nil {
+			return err
+		}
+	}
+	c.code[jumpIndex].Index = len(c.code)
+	return nil
+}
+
 func (c *nativeCompiler) addFunction(name string, params []string, body []frontend.Statement) (int, error) {
 	child := nativeCompiler{filename: c.filename}
 	for _, stmt := range body {
@@ -406,26 +455,40 @@ func (c *nativeCompiler) addFunction(name string, params []string, body []fronte
 	child.emit(NativeInstruction{Op: NativePushUndefined})
 	child.emit(NativeInstruction{Op: NativeReturnValue})
 
-	base := len(c.functions)
-	for i := range child.classes {
-		for j := range child.classes[i].StaticMethods {
-			child.classes[i].StaticMethods[j].Function += base
-		}
-	}
-	c.functions = append(c.functions, child.functions...)
+	functionBase := len(c.functions)
 	classBase := len(c.classes)
+	child.relocate(functionBase, classBase)
+	c.functions = append(c.functions, child.functions...)
 	c.classes = append(c.classes, child.classes...)
-	for i := range child.code {
-		if child.code[i].Op == NativeMakeFunction {
-			child.code[i].Index += base
-		}
-		if child.code[i].Op == NativeMakeClass {
-			child.code[i].Index += classBase
-		}
-	}
 	index := len(c.functions)
 	c.functions = append(c.functions, NativeFunction{Name: name, Params: params, Code: child.code})
 	return index, nil
+}
+
+func (c *nativeCompiler) relocate(functionBase, classBase int) {
+	for i := range c.classes {
+		for j := range c.classes[i].StaticMethods {
+			c.classes[i].StaticMethods[j].Function += functionBase
+		}
+	}
+	for i := range c.code {
+		switch c.code[i].Op {
+		case NativeMakeFunction:
+			c.code[i].Index += functionBase
+		case NativeMakeClass:
+			c.code[i].Index += classBase
+		}
+	}
+	for i := range c.functions {
+		for j := range c.functions[i].Code {
+			switch c.functions[i].Code[j].Op {
+			case NativeMakeFunction:
+				c.functions[i].Code[j].Index += functionBase
+			case NativeMakeClass:
+				c.functions[i].Code[j].Index += classBase
+			}
+		}
+	}
 }
 
 func (c *nativeCompiler) addClass(class frontend.ClassDecl) (int, error) {
@@ -456,6 +519,33 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 		c.emit(NativeInstruction{Op: NativePushUndefined})
 	case frontend.Identifier:
 		c.emit(NativeInstruction{Op: NativeLoadLocal, Text: e.Name})
+	case frontend.ArrayLiteral:
+		for _, element := range e.Elements {
+			if err := c.expression(element); err != nil {
+				return err
+			}
+		}
+		c.emit(NativeInstruction{Op: NativeMakeArray, Count: len(e.Elements)})
+	case frontend.ObjectLiteral:
+		for _, property := range e.Properties {
+			c.emit(NativeInstruction{Op: NativePushString, Text: property.Name})
+			if err := c.expression(property.Value); err != nil {
+				return err
+			}
+		}
+		c.emit(NativeInstruction{Op: NativeMakeObject, Count: len(e.Properties)})
+	case frontend.TemplateLiteral:
+		c.emit(NativeInstruction{Op: NativePushString, Text: ""})
+		for _, part := range e.Parts {
+			if part.Expr != nil {
+				if err := c.expression(part.Expr); err != nil {
+					return err
+				}
+			} else {
+				c.emit(NativeInstruction{Op: NativePushString, Text: part.Text})
+			}
+			c.emit(NativeInstruction{Op: NativeAdd})
+		}
 	case frontend.BinaryExpr:
 		if err := c.expression(e.Left); err != nil {
 			return err
@@ -463,18 +553,43 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 		if err := c.expression(e.Right); err != nil {
 			return err
 		}
-		op := map[string]NativeOp{
-			"+": NativeAdd,
-			"-": NativeSubtract,
-			"*": NativeMultiply,
-			"/": NativeDivide,
+		op, ok := map[string]NativeOp{
+			"+": NativeAdd, "-": NativeSubtract, "*": NativeMultiply, "/": NativeDivide,
+			"===": NativeStrictEqual, "!==": NativeStrictNotEqual, "instanceof": NativeInstanceOf,
 		}[e.Op]
+		if !ok {
+			return fmt.Errorf("%s: unsupported native binary operator %q", c.filename, e.Op)
+		}
 		c.emit(NativeInstruction{Op: op})
+	case frontend.UnaryExpr:
+		if err := c.expression(e.Value); err != nil {
+			return err
+		}
+		switch e.Op {
+		case "typeof":
+			c.emit(NativeInstruction{Op: NativeTypeOf})
+		case "!":
+			c.emit(NativeInstruction{Op: NativeNot})
+		case "-":
+			c.emit(NativeInstruction{Op: NativeNegate})
+		default:
+			return fmt.Errorf("%s: unsupported native unary operator %q", c.filename, e.Op)
+		}
+	case frontend.AssignmentExpr:
+		return c.assignment(e)
 	case frontend.MemberExpr:
 		if err := c.expression(e.Object); err != nil {
 			return err
 		}
 		c.emit(NativeInstruction{Op: NativeLoadProperty, Text: e.Property})
+	case frontend.IndexExpr:
+		if err := c.expression(e.Object); err != nil {
+			return err
+		}
+		if err := c.expression(e.Index); err != nil {
+			return err
+		}
+		c.emit(NativeInstruction{Op: NativeLoadIndex})
 	case frontend.CallExpr:
 		if err := c.expression(e.Callee); err != nil {
 			return err
@@ -485,8 +600,56 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 			}
 		}
 		c.emit(NativeInstruction{Op: NativeCall, Count: len(e.Args)})
+	case frontend.NewExpr:
+		if err := c.expression(e.Callee); err != nil {
+			return err
+		}
+		for _, arg := range e.Args {
+			if err := c.expression(arg); err != nil {
+				return err
+			}
+		}
+		c.emit(NativeInstruction{Op: NativeConstruct, Count: len(e.Args)})
+	case frontend.ArrowFunction:
+		index, err := c.addFunction("<arrow>", e.Params, e.Body)
+		if err != nil {
+			return err
+		}
+		c.emit(NativeInstruction{Op: NativeMakeFunction, Index: index})
 	default:
 		return fmt.Errorf("%s: unsupported native expression %T", c.filename, expr)
+	}
+	return nil
+}
+
+func (c *nativeCompiler) assignment(expr frontend.AssignmentExpr) error {
+	switch target := expr.Target.(type) {
+	case frontend.Identifier:
+		if err := c.expression(expr.Value); err != nil {
+			return err
+		}
+		c.emit(NativeInstruction{Op: NativeAssignLocal, Text: target.Name})
+	case frontend.MemberExpr:
+		if err := c.expression(target.Object); err != nil {
+			return err
+		}
+		if err := c.expression(expr.Value); err != nil {
+			return err
+		}
+		c.emit(NativeInstruction{Op: NativeStoreProperty, Text: target.Property})
+	case frontend.IndexExpr:
+		if err := c.expression(target.Object); err != nil {
+			return err
+		}
+		if err := c.expression(target.Index); err != nil {
+			return err
+		}
+		if err := c.expression(expr.Value); err != nil {
+			return err
+		}
+		c.emit(NativeInstruction{Op: NativeStoreIndex})
+	default:
+		return fmt.Errorf("%s: unsupported native assignment target %T", c.filename, expr.Target)
 	}
 	return nil
 }
