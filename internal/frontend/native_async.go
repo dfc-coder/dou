@@ -1,7 +1,7 @@
 package frontend
 
 const (
-	nativeAsyncMarker = "__dou_async_function__"
+	nativeAsyncMarker  = "__dou_async_function__"
 	nativeAwaitBuiltin = "__dou_await__"
 )
 
