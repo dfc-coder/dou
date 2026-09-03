@@ -19,6 +19,14 @@ type compatibilityCase struct {
 	wantGap    string
 }
 
+func supportedCase(name string, files map[string]string, output string) compatibilityCase {
+	return compatibilityCase{name: name, files: files, wantOutput: output}
+}
+
+func gapCase(name string, files map[string]string) compatibilityCase {
+	return compatibilityCase{name: name, files: files, wantGap: "typescript lowering gap"}
+}
+
 // TestTypeScriptCompatibilityBaseline is the TS4 executable compatibility
 // inventory for the pinned Microsoft TypeScript revision. Supported cases must
 // execute; known gaps must remain explicit lowering/runtime gaps rather than
@@ -29,128 +37,77 @@ func TestTypeScriptCompatibilityBaseline(t *testing.T) {
 	}
 
 	cases := []compatibilityCase{
-		{
-			name: "advanced type-only syntax",
-			files: map[string]string{"main.ts": `
+		supportedCase("advanced type-only syntax", map[string]string{"main.ts": `
 type Box<T> = { readonly [K in keyof T]?: T[K] }
 type Result<T> = T extends string ? { value: T } : never
 interface Shape<T extends object> { value: T }
 console.log("types")
-`},
-			wantOutput: "types\n",
-		},
-		{
-			name: "named import alias",
-			files: map[string]string{
-				"value.ts": `export const value: number = 42`,
-				"main.ts":  `import { value as answer } from "./value.ts"; console.log(answer)`,
-			},
-			wantOutput: "42\n",
-		},
-		{
-			name: "top-level await",
-			files: map[string]string{"main.ts": `console.log(await Promise.resolve(42))`},
-			wantOutput: "42\n",
-		},
-		{
-			name: "closures arrays objects and templates",
-			files: map[string]string{"main.ts": "const values: Array<number> = [10, 20, 30]\nconst point = { x: 12, y: 23 }\nvalues[1] = 42\npoint.x = 35\nconst add = (x: number) => (y: number) => x + y\nconsole.log(values[1], point.x, `answer=${add(20)(22)}`)"},
-			wantOutput: "42 35 answer=42\n",
-		},
-		{
-			name: "try catch and errors",
-			files: map[string]string{"main.ts": `try { throw new TypeError("boom") } catch (err) { console.log(err.name, err.message) }`},
-			wantOutput: "TypeError boom\n",
-		},
-		{
-			name: "default import",
-			files: map[string]string{
-				"value.ts": `export const value = 42`,
-				"main.ts":  `import value from "./value.ts"; console.log(value)`,
-			},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "namespace import",
-			files: map[string]string{
-				"value.ts": `export const value = 42`,
-				"main.ts":  `import * as values from "./value.ts"; console.log(values.value)`,
-			},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "destructuring",
-			files: map[string]string{"main.ts": `const [a, b] = [20, 22]; console.log(a + b)`},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "if statement",
-			files: map[string]string{"main.ts": `if (true) { console.log("yes") }`},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "while statement",
-			files: map[string]string{"main.ts": `let i = 0; while (i !== 1) { i = 1 } console.log(i)`},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "for statement",
-			files: map[string]string{"main.ts": `for (let i = 0; i !== 1; i = 1) { console.log(i) }`},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "switch statement",
-			files: map[string]string{"main.ts": `const x = 1; switch (x) { case 1: console.log("one"); break }`},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "optional chaining",
-			files: map[string]string{"main.ts": `const value = { x: 42 }; console.log(value?.x)`},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "nullish coalescing",
-			files: map[string]string{"main.ts": `const value = null ?? 42; console.log(value)`},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "spread",
-			files: map[string]string{"main.ts": `const values = [1, 2]; const copy = [...values]; console.log(copy.length)`},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "rest parameter",
-			files: map[string]string{"main.ts": `function count(...values: number[]) { return values.length } console.log(count(1, 2))`},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "instance class method",
-			files: map[string]string{"main.ts": `class Value { get() { return 42 } } console.log(new Value().get())`},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "constructor",
-			files: map[string]string{"main.ts": `class Value { constructor() {} } console.log(new Value())`},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "runtime enum",
-			files: map[string]string{"main.ts": `enum Answer { Value = 42 } console.log(Answer.Value)`},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "export list",
-			files: map[string]string{"main.ts": `const value = 42; export { value }`},
-			wantGap: "typescript lowering gap",
-		},
-		{
-			name: "dynamic import",
-			files: map[string]string{
-				"value.ts": `export const value = 42`,
-				"main.ts":  `const loaded = import("./value.ts"); console.log(loaded)`,
-			},
-			wantGap: "typescript lowering gap",
-		},
+`}, "types\n"),
+		supportedCase("named import alias", map[string]string{
+			"value.ts": `export const value: number = 42`,
+			"main.ts":  `import { value as answer } from "./value.ts"; console.log(answer)`,
+		}, "42\n"),
+		supportedCase("top-level await", map[string]string{
+			"main.ts": `console.log(await Promise.resolve(42))`,
+		}, "42\n"),
+		supportedCase("closures arrays objects and templates", map[string]string{
+			"main.ts": "const values: Array<number> = [10, 20, 30]\nconst point = { x: 12, y: 23 }\nvalues[1] = 42\npoint.x = 35\nconst add = (x: number) => (y: number) => x + y\nconsole.log(values[1], point.x, `answer=${add(20)(22)}`)",
+		}, "42 35 answer=42\n"),
+		supportedCase("try catch and errors", map[string]string{
+			"main.ts": `try { throw new TypeError("boom") } catch (err) { console.log(err.name, err.message) }`,
+		}, "TypeError boom\n"),
+
+		gapCase("default import", map[string]string{
+			"value.ts": `export const value = 42`,
+			"main.ts":  `import value from "./value.ts"; console.log(value)`,
+		}),
+		gapCase("namespace import", map[string]string{
+			"value.ts": `export const value = 42`,
+			"main.ts":  `import * as values from "./value.ts"; console.log(values.value)`,
+		}),
+		gapCase("destructuring", map[string]string{
+			"main.ts": `const [a, b] = [20, 22]; console.log(a + b)`,
+		}),
+		gapCase("if statement", map[string]string{
+			"main.ts": `if (true) { console.log("yes") }`,
+		}),
+		gapCase("while statement", map[string]string{
+			"main.ts": `let i = 0; while (i !== 1) { i = 1 } console.log(i)`,
+		}),
+		gapCase("for statement", map[string]string{
+			"main.ts": `for (let i = 0; i !== 1; i = 1) { console.log(i) }`,
+		}),
+		gapCase("switch statement", map[string]string{
+			"main.ts": `const x = 1; switch (x) { case 1: console.log("one"); break }`,
+		}),
+		gapCase("optional chaining", map[string]string{
+			"main.ts": `const value = { x: 42 }; console.log(value?.x)`,
+		}),
+		gapCase("nullish coalescing", map[string]string{
+			"main.ts": `const value = null ?? 42; console.log(value)`,
+		}),
+		gapCase("spread", map[string]string{
+			"main.ts": `const values = [1, 2]; const copy = [...values]; console.log(copy.length)`,
+		}),
+		gapCase("rest parameter", map[string]string{
+			"main.ts": `function count(...values: number[]) { return values.length } console.log(count(1, 2))`,
+		}),
+		gapCase("instance class method", map[string]string{
+			"main.ts": `class Value { get() { return 42 } } console.log(new Value().get())`,
+		}),
+		gapCase("constructor", map[string]string{
+			"main.ts": `class Value { constructor() {} } console.log(new Value())`,
+		}),
+		gapCase("runtime enum", map[string]string{
+			"main.ts": `enum Answer { Value = 42 } console.log(Answer.Value)`,
+		}),
+		gapCase("export list", map[string]string{
+			"main.ts": `const value = 42; export { value }`,
+		}),
+		gapCase("dynamic import", map[string]string{
+			"value.ts": `export const value = 42`,
+			"main.ts":  `const loaded = import("./value.ts"); console.log(loaded)`,
+		}),
 	}
 
 	supported := 0
