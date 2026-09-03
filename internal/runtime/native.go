@@ -489,6 +489,13 @@ func (f *nativeFrame) resume() (NativeValue, error) {
 		case module.NativeReturn:
 			return NativeValue{Kind: NativeUndefined}, nil
 		default:
+			handled, err := f.executePracticalInstruction(ins)
+			if err != nil {
+				return NativeValue{}, err
+			}
+			if handled {
+				continue
+			}
 			return NativeValue{}, fmt.Errorf("%s: native runtime: unknown opcode %d", f.path, ins.Op)
 		}
 	}
