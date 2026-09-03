@@ -7,6 +7,7 @@ import (
 )
 
 // Run executes a compiled Dou TypeScript program using the sole native runtime.
+// Module evaluation supports suspension for TypeScript top-level await.
 func Run(program module.NativeProgram, stdout io.Writer, programArgs ...string) error {
-	return RunNative(program, stdout, programArgs...)
+	return runProgram(program, stdout, programArgs...)
 }
