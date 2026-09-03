@@ -58,9 +58,9 @@ const (
 	typeScriptNodeData   = 20
 	typeScriptNodeFlags  = 24
 
-	typeScriptNodeDataTypeMask   uint32 = 0xc0000000
-	typeScriptNodeDataString     uint32 = 0x40000000
-	typeScriptNodeDataExtended   uint32 = 0x80000000
+	typeScriptNodeDataTypeMask    uint32 = 0xc0000000
+	typeScriptNodeDataString      uint32 = 0x40000000
+	typeScriptNodeDataExtended    uint32 = 0x80000000
 	typeScriptNodeStringIndexMask uint32 = 0x00ffffff
 )
 
