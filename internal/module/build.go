@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/dfc-coder/dou/internal/frontend"
 )
 
 type visitState uint8
@@ -14,9 +16,18 @@ const (
 	complete
 )
 
-// Build reads, resolves, validates, and compiles the complete TypeScript program.
+// Build reads, validates, resolves, and compiles the complete TypeScript program.
+// Microsoft's native TypeScript compiler is the syntax authority; Dou then lowers
+// the accepted program into its own executable representation without JavaScript emit.
 func Build(entry string) (NativeProgram, error) {
-	return BuildNativeChecked(entry)
+	if err := frontend.ValidateTypeScriptProgram(entry); err != nil {
+		return NativeProgram{}, err
+	}
+	program, err := BuildNativeChecked(entry)
+	if err != nil {
+		return NativeProgram{}, fmt.Errorf("dou native lowering: %w", err)
+	}
+	return program, nil
 }
 
 func resolve(importer, specifier string) (string, error) {
