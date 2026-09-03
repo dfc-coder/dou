@@ -43,3 +43,35 @@ console.log("official ast to dou runtime")
 		t.Fatalf("stdout = %q", got)
 	}
 }
+
+func TestRunUsesOfficialASTForExistingDouRuntimeSemantics(t *testing.T) {
+	if os.Getenv(frontend.TypeScriptCompilerEnv) == "" {
+		t.Skipf("%s is not configured", frontend.TypeScriptCompilerEnv)
+	}
+
+	filename := filepath.Join(t.TempDir(), "main.ts")
+	writeFile(t, filename, `
+type Result<T> = T extends string ? { value: T } : never
+interface Shape<T> { readonly value: T }
+
+const values: Array<number> = [10, 20, 30]
+const point = { x: 12, y: 23 }
+values[1] = 42
+point.x = 35
+
+const makeAdder = (x: number) => (y: number) => x + y
+const answer = makeAdder(20)(22)
+const message = `+"`answer=${answer}`"+`
+
+console.log(values[1], point.x, message)
+`)
+
+	var stdout, stderr bytes.Buffer
+	status := run([]string{"run", filename}, &stdout, &stderr)
+	if status != 0 {
+		t.Fatalf("status = %d, stderr = %q", status, stderr.String())
+	}
+	if got := stdout.String(); got != "42 35 answer=42\n" {
+		t.Fatalf("stdout = %q", got)
+	}
+}
