@@ -83,6 +83,34 @@ func (l *typeScriptRuntimeLowerer) lowerStatement(node TypeScriptNode) ([]Statem
 			return nil, err
 		}
 		return []Statement{statement}, nil
+	case TypeScriptKindIfStatement:
+		statement, err := l.lowerIf(node)
+		if err != nil {
+			return nil, err
+		}
+		return []Statement{statement}, nil
+	case TypeScriptKindWhileStatement:
+		statement, err := l.lowerWhile(node)
+		if err != nil {
+			return nil, err
+		}
+		return []Statement{statement}, nil
+	case TypeScriptKindForStatement:
+		statement, err := l.lowerFor(node)
+		if err != nil {
+			return nil, err
+		}
+		return []Statement{statement}, nil
+	case TypeScriptKindBreakStatement:
+		if l.hasImmediateKind(node, TypeScriptKindIdentifier) {
+			return nil, l.gap(node, "labeled break")
+		}
+		return []Statement{BreakStmt{}}, nil
+	case TypeScriptKindContinueStatement:
+		if l.hasImmediateKind(node, TypeScriptKindIdentifier) {
+			return nil, l.gap(node, "labeled continue")
+		}
+		return []Statement{ContinueStmt{}}, nil
 	case TypeScriptKindReturnStatement:
 		value := Expression(UndefinedLiteral{})
 		expression, ok, err := l.firstRuntimeExpressionChild(node)
@@ -243,7 +271,11 @@ func (l *typeScriptRuntimeLowerer) lowerVariableStatement(node TypeScriptNode) (
 	if declarationList == nil {
 		return nil, l.gap(node, "variable statement")
 	}
-	list, err := l.lastDirectNodeList(*declarationList)
+	return l.lowerVariableDeclarationList(*declarationList, l.hasImmediateKind(node, TypeScriptKindExportKeyword))
+}
+
+func (l *typeScriptRuntimeLowerer) lowerVariableDeclarationList(node TypeScriptNode, exported bool) ([]Statement, error) {
+	list, err := l.lastDirectNodeList(node)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +286,6 @@ func (l *typeScriptRuntimeLowerer) lowerVariableStatement(node TypeScriptNode) (
 	if err != nil {
 		return nil, err
 	}
-	exported := l.hasImmediateKind(node, TypeScriptKindExportKeyword)
 	statements := make([]Statement, 0, len(items))
 	for _, item := range items {
 		if item.Kind != TypeScriptKindVariableDeclaration {
@@ -275,7 +306,7 @@ func (l *typeScriptRuntimeLowerer) lowerVariableStatement(node TypeScriptNode) (
 		if err != nil {
 			return nil, err
 		}
-		if !ok {
+		if !ok || initializerNode.Index == nameNode.Index {
 			return nil, l.gap(item, "variable declaration without initializer")
 		}
 		value, err := l.lowerExpression(initializerNode)
@@ -469,6 +500,156 @@ func (l *typeScriptRuntimeLowerer) lowerBlock(node TypeScriptNode) ([]Statement,
 	return l.lowerStatementList(*list)
 }
 
+func (l *typeScriptRuntimeLowerer) lowerStatementBody(node TypeScriptNode) ([]Statement, error) {
+	if node.Kind == TypeScriptKindBlock {
+		return l.lowerBlock(node)
+	}
+	return l.lowerStatement(node)
+}
+
+func (l *typeScriptRuntimeLowerer) lowerIf(node TypeScriptNode) (IfStmt, error) {
+	children, err := l.source.Children(node.Index)
+	if err != nil {
+		return IfStmt{}, err
+	}
+	var conditionNode *TypeScriptNode
+	bodies := make([]TypeScriptNode, 0, 2)
+	for i := range children {
+		child := children[i]
+		if conditionNode == nil && isTypeScriptRuntimeExpression(child.Kind) {
+			conditionNode = &children[i]
+			continue
+		}
+		if isTypeScriptRuntimeStatementBody(child.Kind) {
+			bodies = append(bodies, child)
+		}
+	}
+	if conditionNode == nil || len(bodies) == 0 || len(bodies) > 2 {
+		return IfStmt{}, l.gap(node, "if statement")
+	}
+	condition, err := l.lowerExpression(*conditionNode)
+	if err != nil {
+		return IfStmt{}, err
+	}
+	thenBody, err := l.lowerStatementBody(bodies[0])
+	if err != nil {
+		return IfStmt{}, err
+	}
+	var elseBody []Statement
+	if len(bodies) == 2 {
+		elseBody, err = l.lowerStatementBody(bodies[1])
+		if err != nil {
+			return IfStmt{}, err
+		}
+	}
+	return IfStmt{Condition: condition, Then: thenBody, Else: elseBody}, nil
+}
+
+func (l *typeScriptRuntimeLowerer) lowerWhile(node TypeScriptNode) (WhileStmt, error) {
+	conditionNode, ok, err := l.firstRuntimeExpressionChild(node)
+	if err != nil {
+		return WhileStmt{}, err
+	}
+	if !ok {
+		return WhileStmt{}, l.gap(node, "while condition")
+	}
+	children, err := l.source.Children(node.Index)
+	if err != nil {
+		return WhileStmt{}, err
+	}
+	var bodyNode *TypeScriptNode
+	for i := range children {
+		if isTypeScriptRuntimeStatementBody(children[i].Kind) {
+			candidate := children[i]
+			bodyNode = &candidate
+		}
+	}
+	if bodyNode == nil {
+		return WhileStmt{}, l.gap(node, "while body")
+	}
+	condition, err := l.lowerExpression(conditionNode)
+	if err != nil {
+		return WhileStmt{}, err
+	}
+	body, err := l.lowerStatementBody(*bodyNode)
+	if err != nil {
+		return WhileStmt{}, err
+	}
+	return WhileStmt{Condition: condition, Body: body}, nil
+}
+
+func (l *typeScriptRuntimeLowerer) lowerFor(node TypeScriptNode) (ForStmt, error) {
+	children, err := l.source.Children(node.Index)
+	if err != nil {
+		return ForStmt{}, err
+	}
+	var declarationList *TypeScriptNode
+	var bodyNode *TypeScriptNode
+	expressions := make([]TypeScriptNode, 0, 3)
+	for i := range children {
+		child := children[i]
+		switch {
+		case child.Kind == TypeScriptKindVariableDeclarationList:
+			candidate := child
+			declarationList = &candidate
+		case isTypeScriptRuntimeExpression(child.Kind):
+			expressions = append(expressions, child)
+		case isTypeScriptRuntimeStatementBody(child.Kind):
+			candidate := child
+			bodyNode = &candidate
+		}
+	}
+	if bodyNode == nil {
+		return ForStmt{}, l.gap(node, "for body")
+	}
+
+	var init []Statement
+	var condition Expression = BoolLiteral{Value: true}
+	var post Expression
+	if declarationList != nil {
+		init, err = l.lowerVariableDeclarationList(*declarationList, false)
+		if err != nil {
+			return ForStmt{}, err
+		}
+		switch len(expressions) {
+		case 0:
+		case 1:
+			condition, err = l.lowerExpression(expressions[0])
+		case 2:
+			condition, err = l.lowerExpression(expressions[0])
+			if err == nil {
+				post, err = l.lowerExpression(expressions[1])
+			}
+		default:
+			return ForStmt{}, l.gap(node, "for expression layout")
+		}
+	} else {
+		switch len(expressions) {
+		case 0:
+		case 3:
+			initializer, lowerErr := l.lowerExpression(expressions[0])
+			if lowerErr != nil {
+				return ForStmt{}, lowerErr
+			}
+			init = []Statement{ExprStmt{Expr: initializer}}
+			condition, err = l.lowerExpression(expressions[1])
+			if err == nil {
+				post, err = l.lowerExpression(expressions[2])
+			}
+		default:
+			return ForStmt{}, l.gap(node, "for expression layout")
+		}
+	}
+	if err != nil {
+		return ForStmt{}, err
+	}
+	body, err := l.lowerStatementBody(*bodyNode)
+	if err != nil {
+		return ForStmt{}, err
+	}
+	return ForStmt{Init: init, Condition: condition, Post: post, Body: body}, nil
+}
+
 func (l *typeScriptRuntimeLowerer) lowerTry(node TypeScriptNode) (TryCatchStmt, error) {
 	children, err := l.source.Children(node.Index)
 	if err != nil {
@@ -576,6 +757,8 @@ func (l *typeScriptRuntimeLowerer) lowerExpression(node TypeScriptNode) (Express
 		return l.lowerTemplate(node)
 	case TypeScriptKindBinaryExpression:
 		return l.lowerBinary(node)
+	case TypeScriptKindConditionalExpression:
+		return l.lowerConditional(node)
 	case TypeScriptKindTypeOfExpression:
 		operand, ok, err := l.firstRuntimeExpressionChild(node)
 		if err != nil {
@@ -591,6 +774,8 @@ func (l *typeScriptRuntimeLowerer) lowerExpression(node TypeScriptNode) (Express
 		return UnaryExpr{Op: "typeof", Value: value}, nil
 	case TypeScriptKindPrefixUnaryExpression:
 		return l.lowerPrefixUnary(node)
+	case TypeScriptKindPostfixUnaryExpression:
+		return l.lowerPostfixUnary(node)
 	case TypeScriptKindPropertyAccessExpression:
 		return l.lowerPropertyAccess(node)
 	case TypeScriptKindElementAccessExpression:
@@ -829,6 +1014,29 @@ func (l *typeScriptRuntimeLowerer) lowerBinary(node TypeScriptNode) (Expression,
 	return BinaryExpr{Op: operator, Left: left, Right: right}, nil
 }
 
+func (l *typeScriptRuntimeLowerer) lowerConditional(node TypeScriptNode) (Expression, error) {
+	children, err := l.runtimeExpressionChildren(node)
+	if err != nil {
+		return nil, err
+	}
+	if len(children) != 3 {
+		return nil, l.gap(node, "conditional expression")
+	}
+	condition, err := l.lowerExpression(children[0])
+	if err != nil {
+		return nil, err
+	}
+	thenValue, err := l.lowerExpression(children[1])
+	if err != nil {
+		return nil, err
+	}
+	elseValue, err := l.lowerExpression(children[2])
+	if err != nil {
+		return nil, err
+	}
+	return ConditionalExpr{Condition: condition, Then: thenValue, Else: elseValue}, nil
+}
+
 func (l *typeScriptRuntimeLowerer) lowerPrefixUnary(node TypeScriptNode) (Expression, error) {
 	operandNode, ok, err := l.firstRuntimeExpressionChild(node)
 	if err != nil {
@@ -847,12 +1055,43 @@ func (l *typeScriptRuntimeLowerer) lowerPrefixUnary(node TypeScriptNode) (Expres
 	}
 	text = strings.TrimSpace(text)
 	switch {
+	case strings.HasPrefix(text, "++"):
+		return UpdateExpr{Target: operand, Delta: 1, Prefix: true}, nil
+	case strings.HasPrefix(text, "--"):
+		return UpdateExpr{Target: operand, Delta: -1, Prefix: true}, nil
 	case strings.HasPrefix(text, "!"):
 		return UnaryExpr{Op: "!", Value: operand}, nil
 	case strings.HasPrefix(text, "-"):
 		return UnaryExpr{Op: "-", Value: operand}, nil
 	default:
 		return nil, l.gap(node, "prefix unary operator")
+	}
+}
+
+func (l *typeScriptRuntimeLowerer) lowerPostfixUnary(node TypeScriptNode) (Expression, error) {
+	operandNode, ok, err := l.firstRuntimeExpressionChild(node)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, l.gap(node, "postfix unary operand")
+	}
+	operand, err := l.lowerExpression(operandNode)
+	if err != nil {
+		return nil, err
+	}
+	text, err := l.source.FullText(node)
+	if err != nil {
+		return nil, err
+	}
+	text = strings.TrimSpace(text)
+	switch {
+	case strings.HasSuffix(text, "++"):
+		return UpdateExpr{Target: operand, Delta: 1}, nil
+	case strings.HasSuffix(text, "--"):
+		return UpdateExpr{Target: operand, Delta: -1}, nil
+	default:
+		return nil, l.gap(node, "postfix unary operator")
 	}
 }
 
@@ -1036,10 +1275,24 @@ func typeScriptBinaryOperator(kind TypeScriptSyntaxKind) (string, bool) {
 		return "*", true
 	case TypeScriptKindSlashToken:
 		return "/", true
+	case TypeScriptKindPercentToken:
+		return "%", true
+	case TypeScriptKindLessThanToken:
+		return "<", true
+	case TypeScriptKindLessThanEqualsToken:
+		return "<=", true
+	case TypeScriptKindGreaterThanToken:
+		return ">", true
+	case TypeScriptKindGreaterThanEqualsToken:
+		return ">=", true
 	case TypeScriptKindEqualsEqualsEqualsToken:
 		return "===", true
 	case TypeScriptKindExclamationEqualsEqualsToken:
 		return "!==", true
+	case TypeScriptKindAmpersandAmpersandToken:
+		return "&&", true
+	case TypeScriptKindBarBarToken:
+		return "||", true
 	case TypeScriptKindInstanceOfKeyword:
 		return "instanceof", true
 	case TypeScriptKindEqualsToken:
@@ -1070,12 +1323,40 @@ func isTypeScriptRuntimeExpression(kind TypeScriptSyntaxKind) bool {
 		TypeScriptKindTypeOfExpression,
 		TypeScriptKindAwaitExpression,
 		TypeScriptKindPrefixUnaryExpression,
+		TypeScriptKindPostfixUnaryExpression,
 		TypeScriptKindBinaryExpression,
+		TypeScriptKindConditionalExpression,
 		TypeScriptKindTemplateExpression,
 		TypeScriptKindOmittedExpression,
 		TypeScriptKindAsExpression,
 		TypeScriptKindNonNullExpression,
 		TypeScriptKindSatisfiesExpression:
+		return true
+	default:
+		return false
+	}
+}
+
+func isTypeScriptRuntimeStatementBody(kind TypeScriptSyntaxKind) bool {
+	switch kind {
+	case TypeScriptKindBlock,
+		TypeScriptKindEmptyStatement,
+		TypeScriptKindVariableStatement,
+		TypeScriptKindExpressionStatement,
+		TypeScriptKindIfStatement,
+		TypeScriptKindDoStatement,
+		TypeScriptKindWhileStatement,
+		TypeScriptKindForStatement,
+		TypeScriptKindForInStatement,
+		TypeScriptKindForOfStatement,
+		TypeScriptKindContinueStatement,
+		TypeScriptKindBreakStatement,
+		TypeScriptKindReturnStatement,
+		TypeScriptKindSwitchStatement,
+		TypeScriptKindThrowStatement,
+		TypeScriptKindTryStatement,
+		TypeScriptKindFunctionDeclaration,
+		TypeScriptKindClassDeclaration:
 		return true
 	default:
 		return false
