@@ -120,6 +120,9 @@ func analyzeTypeScript(path string) (*nativeSourceModule, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := frontend.ValidateTypeScriptRuntimeContract(source); err != nil {
+		return nil, err
+	}
 	program, err := frontend.LowerTypeScriptSourceFile(source)
 	if err != nil {
 		return nil, fmt.Errorf("typescript module: %s: %w", path, err)
