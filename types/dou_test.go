@@ -6,13 +6,52 @@ import (
 	"testing"
 )
 
-func TestCanonicalDeclarationMatchesM6RuntimeSurface(t *testing.T) {
+func TestCanonicalDeclarationMatchesRuntimeSurface(t *testing.T) {
 	data, err := os.ReadFile("dou.d.ts")
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
 
-	const want = `declare var console: {
+	const want = `type DouHttpHeaders = {
+  [name: string]: string | string[]
+}
+
+type DouHttpResponseHeaders = {
+  [name: string]: string[]
+}
+
+type DouHttpRequestOptions = {
+  method?: string
+  headers?: DouHttpHeaders
+  body?: string | Uint8Array
+}
+
+type DouHttpResponse = {
+  status: number
+  headers: DouHttpResponseHeaders
+  body: Uint8Array
+}
+
+type DouHttpServerRequest = {
+  method: string
+  url: string
+  host: string
+  headers: DouHttpResponseHeaders
+  body: Uint8Array
+}
+
+type DouHttpServerResponse = {
+  status?: number
+  headers?: DouHttpHeaders
+  body?: string | Uint8Array
+}
+
+type DouHttpServer = {
+  readonly address: string
+  close(): Promise<void>
+}
+
+declare var console: {
   log(...values: unknown[]): void
 }
 
@@ -27,6 +66,13 @@ declare var dou: {
     writeText(path: string, text: string): Promise<void>
     readFile(path: string): Promise<Uint8Array>
     writeFile(path: string, data: Uint8Array): Promise<void>
+  }
+  http: {
+    request(url: string, options?: DouHttpRequestOptions): Promise<DouHttpResponse>
+    serve(
+      address: string,
+      handler: (request: DouHttpServerRequest) => DouHttpServerResponse | Promise<DouHttpServerResponse>,
+    ): DouHttpServer
   }
 }
 `
@@ -49,7 +95,6 @@ func TestCanonicalDeclarationDoesNotAdvertiseFutureHostSurface(t *testing.T) {
 		"require",
 		"window",
 		"document",
-		"dou.http",
 		"dou.env.set",
 		"dou.env.delete",
 		"dou.env.keys",
