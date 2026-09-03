@@ -23,6 +23,7 @@ const (
 	NativeObjectValue
 	NativeArrayValue
 	NativeErrorValue
+	NativePromiseValue
 	NativeBuiltinValue
 )
 
@@ -35,6 +36,7 @@ type NativeValue struct {
 	Object   map[string]NativeValue
 	Array    *nativeArray
 	Error    *nativeError
+	Promise  *nativePromise
 	Builtin  *nativeBuiltin
 }
 
@@ -126,12 +128,14 @@ func RunNative(program module.NativeProgram, stdout io.Writer) error {
 		}
 		r.exports[i] = values
 	}
-	return nil
+	return r.drainMicrotasks()
 }
 
 type nativeRuntime struct {
-	stdout  io.Writer
-	exports []map[string]NativeValue
+	stdout     io.Writer
+	exports    []map[string]NativeValue
+	microtasks []func() error
+	promises   []*nativePromise
 }
 
 type nativeHandler struct {
@@ -146,12 +150,21 @@ type nativeFrame struct {
 	env              *nativeEnv
 	handlers         []nativeHandler
 	pendingException *NativeValue
+	code             []module.NativeInstruction
+	ip               int
+	completion       *nativePromise
 }
 
 func (f *nativeFrame) execute(code []module.NativeInstruction) (NativeValue, error) {
-	for ip := 0; ip < len(code); {
-		ins := code[ip]
-		ip++
+	f.code = code
+	f.ip = 0
+	return f.resume()
+}
+
+func (f *nativeFrame) resume() (NativeValue, error) {
+	for f.ip < len(f.code) {
+		ins := f.code[f.ip]
+		f.ip++
 
 		switch ins.Op {
 		case module.NativePushNumber:
@@ -219,7 +232,7 @@ func (f *nativeFrame) execute(code []module.NativeInstruction) (NativeValue, err
 			}
 			value, err := f.loadProperty(object, ins.Text)
 			if err != nil {
-				if f.routeException(err, &ip) {
+				if f.routeException(err, &f.ip) {
 					continue
 				}
 				return NativeValue{}, err
@@ -235,7 +248,7 @@ func (f *nativeFrame) execute(code []module.NativeInstruction) (NativeValue, err
 				return NativeValue{}, err
 			}
 			if err := f.storeProperty(object, ins.Text, value); err != nil {
-				if f.routeException(err, &ip) {
+				if f.routeException(err, &f.ip) {
 					continue
 				}
 				return NativeValue{}, err
@@ -252,7 +265,7 @@ func (f *nativeFrame) execute(code []module.NativeInstruction) (NativeValue, err
 			}
 			value, err := f.loadIndex(object, index)
 			if err != nil {
-				if f.routeException(err, &ip) {
+				if f.routeException(err, &f.ip) {
 					continue
 				}
 				return NativeValue{}, err
@@ -272,7 +285,7 @@ func (f *nativeFrame) execute(code []module.NativeInstruction) (NativeValue, err
 				return NativeValue{}, err
 			}
 			if err := f.storeIndex(object, index, value); err != nil {
-				if f.routeException(err, &ip) {
+				if f.routeException(err, &f.ip) {
 					continue
 				}
 				return NativeValue{}, err
@@ -307,9 +320,28 @@ func (f *nativeFrame) execute(code []module.NativeInstruction) (NativeValue, err
 			if err != nil {
 				return NativeValue{}, err
 			}
+			if callee.Kind == NativeBuiltinValue && callee.Builtin != nil && callee.Builtin.name == nativeAwaitBuiltinName {
+				if len(args) != 1 {
+					err := nativeTypeError("await requires one value")
+					if f.routeException(err, &f.ip) {
+						continue
+					}
+					return NativeValue{}, err
+				}
+				if err := f.suspendAwait(args[0]); err != nil {
+					if errors.Is(err, errNativeSuspended) {
+						return NativeValue{Kind: NativeUndefined}, err
+					}
+					if f.routeException(err, &f.ip) {
+						continue
+					}
+					return NativeValue{}, err
+				}
+				continue
+			}
 			result, err := f.call(callee, args)
 			if err != nil {
-				if f.routeException(err, &ip) {
+				if f.routeException(err, &f.ip) {
 					continue
 				}
 				return NativeValue{}, err
@@ -322,7 +354,7 @@ func (f *nativeFrame) execute(code []module.NativeInstruction) (NativeValue, err
 			}
 			result, err := f.construct(callee, args)
 			if err != nil {
-				if f.routeException(err, &ip) {
+				if f.routeException(err, &f.ip) {
 					continue
 				}
 				return NativeValue{}, err
@@ -409,7 +441,7 @@ func (f *nativeFrame) execute(code []module.NativeInstruction) (NativeValue, err
 				return NativeValue{}, err
 			}
 		case module.NativeTryStart:
-			if ins.Index < 0 || ins.Index >= len(code) {
+			if ins.Index < 0 || ins.Index >= len(f.code) {
 				return NativeValue{}, fmt.Errorf("%s: native runtime: invalid catch target %d", f.path, ins.Index)
 			}
 			f.handlers = append(f.handlers, nativeHandler{catchIP: ins.Index})
@@ -419,10 +451,10 @@ func (f *nativeFrame) execute(code []module.NativeInstruction) (NativeValue, err
 			}
 			f.handlers = f.handlers[:len(f.handlers)-1]
 		case module.NativeJump:
-			if ins.Index < 0 || ins.Index > len(code) {
+			if ins.Index < 0 || ins.Index > len(f.code) {
 				return NativeValue{}, fmt.Errorf("%s: native runtime: invalid jump target %d", f.path, ins.Index)
 			}
-			ip = ins.Index
+			f.ip = ins.Index
 		case module.NativeBindCaught:
 			if f.pendingException == nil {
 				return NativeValue{}, fmt.Errorf("%s: native runtime: catch has no pending exception", f.path)
@@ -434,7 +466,7 @@ func (f *nativeFrame) execute(code []module.NativeInstruction) (NativeValue, err
 			if err != nil {
 				return NativeValue{}, err
 			}
-			if f.routeException(nativeException{value: value}, &ip) {
+			if f.routeException(nativeException{value: value}, &f.ip) {
 				continue
 			}
 			return NativeValue{}, fmt.Errorf("%s: %w", f.path, nativeException{value: value})
@@ -479,6 +511,9 @@ func (f *nativeFrame) call(callee NativeValue, args []NativeValue) (NativeValue,
 			break
 		}
 		fn := callee.Function
+		if isNativeAsyncFunction(fn) {
+			return f.startAsyncFunction(fn, args)
+		}
 		env := newNativeEnv(fn.closure)
 		for i, name := range fn.params {
 			value := NativeValue{Kind: NativeUndefined}
@@ -506,7 +541,7 @@ func (f *nativeFrame) construct(callee NativeValue, args []NativeValue) (NativeV
 	}
 	switch name {
 	case "Error", "TypeError", "RangeError":
-		return NativeValue{Kind: NativeErrorValue, Error: &nativeError{name: name, message: message}}, nil
+		return nativeErrorValue(name, message), nil
 	case "String":
 		value := ""
 		if len(args) > 0 {
@@ -537,9 +572,21 @@ func (f *nativeFrame) callBuiltin(builtin *nativeBuiltin, args []NativeValue) (N
 	if builtin == nil {
 		return NativeValue{}, nativeTypeError("invalid builtin")
 	}
+	if value, handled, err := f.callPromiseBuiltin(builtin, args); handled {
+		return value, err
+	}
 	switch builtin.name {
 	case "Error", "TypeError", "RangeError":
 		return f.construct(NativeValue{Kind: NativeBuiltinValue, Builtin: builtin}, args)
+	case "console.log":
+		parts := make([]string, len(args))
+		for i, value := range args {
+			parts[i] = nativeString(value)
+		}
+		if _, err := fmt.Fprintln(f.runtime.stdout, strings.Join(parts, " ")); err != nil {
+			return NativeValue{}, fmt.Errorf("%s: console.log: %w", f.path, err)
+		}
+		return NativeValue{Kind: NativeUndefined}, nil
 	case "Array.isArray":
 		isArray := len(args) > 0 && args[0].Kind == NativeArrayValue
 		return NativeValue{Kind: NativeBoolean, Boolean: isArray}, nil
@@ -568,6 +615,12 @@ func (f *nativeFrame) callBuiltin(builtin *nativeBuiltin, args []NativeValue) (N
 }
 
 func (f *nativeFrame) loadProperty(value NativeValue, property string) (NativeValue, error) {
+	if result, ok := nativePromiseProperty(value, property); ok {
+		return result, nil
+	}
+	if result, ok := nativePromiseStaticProperty(value, property); ok {
+		return result, nil
+	}
 	switch value.Kind {
 	case NativeObjectValue:
 		result, ok := value.Object[property]
@@ -696,8 +749,16 @@ func nativePropertyKey(value NativeValue) string {
 
 func nativeGlobal(name string) (NativeValue, bool) {
 	switch name {
-	case "Error", "TypeError", "RangeError", "String", "Number", "Array":
+	case nativeAsyncMarkerName:
+		return NativeValue{Kind: NativeUndefined}, true
+	case nativeAwaitBuiltinName:
+		return nativeBuiltinValue(nativeAwaitBuiltinName, NativeValue{}), true
+	case "Error", "TypeError", "RangeError", "String", "Number", "Array", "Promise":
 		return nativeBuiltinValue(name, NativeValue{}), true
+	case "console":
+		return NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+			"log": nativeBuiltinValue("console.log", NativeValue{}),
+		}}, true
 	default:
 		return NativeValue{}, false
 	}
@@ -733,13 +794,7 @@ func (f *nativeFrame) routeException(err error, ip *int) bool {
 }
 
 func nativeTypeError(format string, args ...interface{}) error {
-	return nativeException{value: NativeValue{
-		Kind: NativeErrorValue,
-		Error: &nativeError{
-			name:    "TypeError",
-			message: fmt.Sprintf(format, args...),
-		},
-	}}
+	return nativeException{value: nativeErrorValue("TypeError", fmt.Sprintf(format, args...))}
 }
 
 func (f *nativeFrame) push(value NativeValue) { f.stack = append(f.stack, value) }
@@ -796,6 +851,8 @@ func nativeStrictEqual(left, right NativeValue) bool {
 		return left.Array == right.Array
 	case NativeErrorValue:
 		return left.Error == right.Error
+	case NativePromiseValue:
+		return left.Promise == right.Promise
 	case NativeBuiltinValue:
 		return left.Builtin == right.Builtin
 	default:
@@ -878,6 +935,8 @@ func nativeString(value NativeValue) string {
 			return value.Error.name
 		}
 		return value.Error.name + ": " + value.Error.message
+	case NativePromiseValue:
+		return "[object Promise]"
 	case NativeBuiltinValue:
 		if value.Builtin == nil {
 			return "function"
@@ -919,7 +978,7 @@ func nativeTypeName(value NativeValue) string {
 		return "string"
 	case NativeFunctionValue, NativeBuiltinValue:
 		return "function"
-	case NativeArrayValue, NativeObjectValue, NativeErrorValue:
+	case NativeArrayValue, NativeObjectValue, NativeErrorValue, NativePromiseValue:
 		return "object"
 	default:
 		return "invalid"
