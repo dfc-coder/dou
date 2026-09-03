@@ -2,11 +2,10 @@ package runtime
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
-
-const nativeShapeSeparator = "\x00"
 
 type nativeShape struct {
 	names []string
@@ -20,8 +19,19 @@ type nativeObject struct {
 
 var nativeShapeCache sync.Map
 
+func nativeShapeKey(names []string) string {
+	var builder strings.Builder
+	for _, name := range names {
+		builder.WriteString(strconv.Itoa(len(name)))
+		builder.WriteByte(':')
+		builder.WriteString(name)
+		builder.WriteByte(';')
+	}
+	return builder.String()
+}
+
 func nativeShapeFor(names []string) *nativeShape {
-	key := strings.Join(names, nativeShapeSeparator)
+	key := nativeShapeKey(names)
 	if cached, ok := nativeShapeCache.Load(key); ok {
 		return cached.(*nativeShape)
 	}
