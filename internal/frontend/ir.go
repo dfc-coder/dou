@@ -60,6 +60,38 @@ type ClassDecl struct {
 
 func (ClassDecl) isStatement() {}
 
+type IfStmt struct {
+	Condition Expression
+	Then      []Statement
+	Else      []Statement
+}
+
+func (IfStmt) isStatement() {}
+
+type WhileStmt struct {
+	Condition Expression
+	Body      []Statement
+}
+
+func (WhileStmt) isStatement() {}
+
+type ForStmt struct {
+	Init      []Statement
+	Condition Expression
+	Post      Expression
+	Body      []Statement
+}
+
+func (ForStmt) isStatement() {}
+
+type BreakStmt struct{}
+
+func (BreakStmt) isStatement() {}
+
+type ContinueStmt struct{}
+
+func (ContinueStmt) isStatement() {}
+
 type ReturnStmt struct{ Value Expression }
 
 func (ReturnStmt) isStatement() {}
@@ -134,12 +166,28 @@ type BinaryExpr struct {
 
 func (BinaryExpr) isExpression() {}
 
+type ConditionalExpr struct {
+	Condition Expression
+	Then      Expression
+	Else      Expression
+}
+
+func (ConditionalExpr) isExpression() {}
+
 type UnaryExpr struct {
 	Op    string
 	Value Expression
 }
 
 func (UnaryExpr) isExpression() {}
+
+type UpdateExpr struct {
+	Target Expression
+	Delta  int
+	Prefix bool
+}
+
+func (UpdateExpr) isExpression() {}
 
 type AssignmentExpr struct {
 	Target Expression
