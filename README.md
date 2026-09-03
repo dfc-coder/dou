@@ -40,9 +40,12 @@ TS1  Official AST bridge                 DONE
 TS2  Official AST lowering               DONE
 TS3  Delete bootstrap parser             DONE
 TS4  TypeScript compatibility baseline   DONE
+P0   Practical TypeScript Core           DONE
 ```
 
 The executable compatibility baseline lives in `internal/compatibility/typescript_test.go`. It distinguishes supported behavior from explicit compatibility gaps. Those gaps remain part of the TypeScript target and form a continuous backlog while capability work proceeds.
+
+P0 does not define a TypeScript subset. It adds the smallest reusable control-flow primitives needed for ordinary programs while the complete TypeScript compatibility target remains unchanged.
 
 ## Current execution capabilities
 
@@ -53,6 +56,14 @@ modules
 functions / closures
 static class methods
 arrays / objects
+truthiness and relational comparisons
+if / else
+while
+classic for
+break / continue
+short-circuit && / ||
+conditional expressions (?:)
+%, ++ and -- for practical loop code
 a native Promise implementation
 async / await
 top-level await
@@ -72,6 +83,20 @@ console.log(await read("./input.txt"))
 ```
 
 A dependency that suspends during module evaluation completes before its importer is evaluated.
+
+Ordinary control flow now runs through Dou-owned generic instructions rather than syntax-specific runtime opcodes:
+
+```ts
+let total = 0
+
+for (let i = 0; i < 6; i++) {
+  if (i === 2) continue
+  if (i === 5) break
+  total = total + i
+}
+
+console.log(total)
+```
 
 ## Native TypeScript frontend
 
@@ -106,6 +131,7 @@ Dou
   executable representation
   module evaluation
   values
+  control flow
   async
   host APIs
   execution
@@ -115,7 +141,7 @@ When the upstream Go API becomes directly embeddable, `internal/frontend` can sw
 
 ## Current compatibility baseline
 
-The official frontend parses the declared TypeScript language version. Dou's current runtime lowering still has explicit gaps, including representative cases such as default/namespace imports, destructuring, control-flow statements, optional chaining, nullish coalescing, spread/rest, instance-class semantics, runtime enums, export lists and dynamic import.
+The official frontend parses the declared TypeScript language version. Dou's current runtime lowering still has explicit gaps, including representative cases such as default/namespace imports, destructuring, `switch`, optional chaining, nullish coalescing, spread/rest, instance-class semantics, runtime enums, export lists and dynamic import.
 
 Those are measured implementation gaps, not permanent exclusions.
 
@@ -169,6 +195,7 @@ Dou does not claim to safely execute untrusted TypeScript code. Use external iso
 - [`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) — how Dou is designed.
 - [`docs/THESIS.md`](docs/THESIS.md) — what Dou is and the TypeScript compatibility invariant.
 - [`docs/TYPESCRIPT-FRONTEND.md`](docs/TYPESCRIPT-FRONTEND.md) — completed TS1-TS4 frontend stabilization track.
+- [`docs/PRACTICAL-TYPESCRIPT-CORE.md`](docs/PRACTICAL-TYPESCRIPT-CORE.md) — P0 control-flow increment and its boundaries.
 - [`docs/NATIVE-TYPESCRIPT-TRANSITION.md`](docs/NATIVE-TYPESCRIPT-TRANSITION.md) — JavaScript-runtime removal record.
 - [`docs/N6-NATIVE-RUNTIME-CUTOVER.md`](docs/N6-NATIVE-RUNTIME-CUTOVER.md) — N6 cutover record.
 
@@ -190,6 +217,7 @@ CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaS
 ```text
 N0-N6  native runtime correction              DONE
 TS1-TS4 official frontend stabilization       DONE
+P0     Practical TypeScript Core              DONE
 M6     binary data through local I/O          NEXT
 M7     outbound HTTP/HTTPS
 M8     inbound HTTP and long-lived runtime
