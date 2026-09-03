@@ -180,17 +180,10 @@ No `Engine`, adapter, selector, compatibility mode, or dual-runtime architecture
 
 ## Verification
 
-N6 passed:
+Final N6 CI passed on the completed implementation and documentation:
 
 ```text
-[x] accepted M0-M5 user-visible tests on native execution
-[x] CLI uses only native execution
-[x] no alternate engine/backend selector
-[x] JavaScript generation path deleted
-[x] JavaScript AST path deleted
-[x] Goja runtime path deleted
-[x] Goja/esbuild/tdewolff dependencies deleted
-[x] dependency reintroduction CI guard
+[x] Native TypeScript dependency guard
 [x] go test ./...
 [x] go test -race ./...
 [x] CGO_ENABLED=0 go build ./cmd/dou
@@ -198,6 +191,22 @@ N6 passed:
 [x] async smoke test
 [x] filesystem smoke test
 [x] invocation-context smoke test
+```
+
+Merge gate:
+
+```text
+[x] accepted M0-M5 user-visible tests pass on native execution
+[x] CLI uses only native execution
+[x] no alternate engine/backend selector exists
+[x] JavaScript generation path deleted
+[x] JavaScript AST path deleted
+[x] Goja runtime path deleted
+[x] Goja/esbuild/tdewolff direct dependencies deleted
+[x] dependency reintroduction CI guard exists
+[x] Pure Go build remains green
+[x] race tests remain green
+[x] README/THESIS/Design Law match implementation
 ```
 
 ## Repository shape
