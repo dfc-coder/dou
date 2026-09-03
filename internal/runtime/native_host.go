@@ -40,9 +40,6 @@ func (s *nativeHostRunState) post(host *nativeHostRuntime, task nativeHostTask) 
 	done := s.done
 	s.mu.Unlock()
 
-	// Bounded queue provides backpressure instead of letting bursts grow an
-	// unbounded pending slice. Producers block outside the runtime owner and
-	// wake as soon as the owner consumes work.
 	select {
 	case host.tasks <- task:
 		return true
@@ -84,22 +81,22 @@ func newNativeHostRuntime(args []string) *nativeHostRuntime {
 		argValues[i] = NativeValue{Kind: NativeString, String: arg}
 	}
 
-	env := NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+	env := nativeObjectValue(map[string]NativeValue{
 		"get": nativeBuiltinValue("dou.env.get", NativeValue{}),
-	}}
-	fs := NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+	})
+	fs := nativeObjectValue(map[string]NativeValue{
 		"readText":  nativeBuiltinValue("dou.fs.readText", NativeValue{}),
 		"writeText": nativeBuiltinValue("dou.fs.writeText", NativeValue{}),
 		"readFile":  nativeBuiltinValue("dou.fs.readFile", NativeValue{}),
 		"writeFile": nativeBuiltinValue("dou.fs.writeFile", NativeValue{}),
-	}}
-	host.dou = NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+	})
+	host.dou = nativeObjectValue(map[string]NativeValue{
 		"args":  {Kind: NativeArrayValue, Array: &nativeArray{elements: argValues}},
 		"env":   env,
 		"sleep": nativeBuiltinValue("dou.sleep", NativeValue{}),
 		"fs":    fs,
 		"http":  nativeHTTPHostValue(),
-	}}
+	})
 	return host
 }
 
@@ -150,8 +147,6 @@ func (r *nativeRuntime) runUntilIdle() error {
 	}
 
 	for {
-		// Drain all work already available before blocking. This keeps a burst
-		// inside one owner turn without allocating/switching pending slices.
 		for {
 			select {
 			case task := <-r.host.tasks:
@@ -167,8 +162,6 @@ func (r *nativeRuntime) runUntilIdle() error {
 		}
 
 	drained:
-		// Every worker that can post future work owns a host ref. Therefore no
-		// future task can appear once refs reaches zero and the queue is empty.
 		if r.host.refs == 0 {
 			return nil
 		}
@@ -376,8 +369,6 @@ func (f *nativeFrame) nativeReadFile(args []NativeValue) (NativeValue, error) {
 				f.runtime.rejectPromise(promise, nativeErrorValue("Error", fmt.Sprintf("dou.fs.readFile %q: %v", path, readErr)))
 				return nil
 			}
-			// os.ReadFile owns data. The worker transfers that pure Go slice to
-			// the runtime task; after this point the Uint8Array owns it.
 			f.runtime.resolvePromise(promise, nativeBytesValue(data))
 			return nil
 		})
@@ -409,8 +400,6 @@ func (f *nativeFrame) nativeWriteFile(args []NativeValue) (NativeValue, error) {
 	go func(data []byte) {
 		defer state.workers.Done()
 
-		// data is an invocation-time snapshot. Host workers never read mutable
-		// runtime-owned Uint8Array storage.
 		writeErr := os.WriteFile(path, data, 0o666)
 		state.post(host, func() error {
 			defer host.unref()
