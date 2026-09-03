@@ -228,6 +228,8 @@ const (
 	tokenStar
 	tokenSlash
 	tokenBang
+	tokenLess
+	tokenGreater
 )
 
 type token struct {
@@ -361,6 +363,7 @@ func (l *lexer) next() (token, error) {
 		'.': tokenDot, '(': tokenLParen, ')': tokenRParen, '{': tokenLBrace,
 		'}': tokenRBrace, '[': tokenLBracket, ']': tokenRBracket, '+': tokenPlus,
 		'-': tokenMinus, '*': tokenStar, '/': tokenSlash, '!': tokenBang,
+		'<': tokenLess, '>': tokenGreater,
 	}
 	kind, ok := kinds[r]
 	if !ok {
@@ -857,10 +860,65 @@ func (p *parser) parseOptionalType() error {
 	if err := p.advance(); err != nil {
 		return err
 	}
+	return p.parseTypeReference()
+}
+
+func (p *parser) parseTypeReference() error {
 	if p.current.kind != tokenIdentifier {
 		return p.errorf("expected type name after ':'")
 	}
-	return p.advance()
+	if err := p.advance(); err != nil {
+		return err
+	}
+
+	for p.current.kind == tokenDot {
+		if err := p.advance(); err != nil {
+			return err
+		}
+		if p.current.kind != tokenIdentifier {
+			return p.errorf("expected type name after '.'")
+		}
+		if err := p.advance(); err != nil {
+			return err
+		}
+	}
+
+	if p.current.kind == tokenLess {
+		if err := p.advance(); err != nil {
+			return err
+		}
+		for {
+			if err := p.parseTypeReference(); err != nil {
+				return err
+			}
+			if p.current.kind != tokenComma {
+				break
+			}
+			if err := p.advance(); err != nil {
+				return err
+			}
+		}
+		if p.current.kind != tokenGreater {
+			return p.errorf("expected '>' after generic type arguments")
+		}
+		if err := p.advance(); err != nil {
+			return err
+		}
+	}
+
+	for p.current.kind == tokenLBracket {
+		if err := p.advance(); err != nil {
+			return err
+		}
+		if p.current.kind != tokenRBracket {
+			return p.errorf("expected ']' in array type")
+		}
+		if err := p.advance(); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (p *parser) parseBlock() ([]Statement, error) {
@@ -949,11 +1007,7 @@ func (p *parser) looksLikeArrowParams() bool {
 			return false
 		}
 		if tok.kind == tokenColon {
-			tok, err = lx.next()
-			if err != nil || tok.kind != tokenIdentifier {
-				return false
-			}
-			tok, err = lx.next()
+			tok, err = skipLexerTypeReference(&lx)
 			if err != nil {
 				return false
 			}
@@ -970,6 +1024,69 @@ func (p *parser) looksLikeArrowParams() bool {
 			return false
 		}
 	}
+}
+
+func skipLexerTypeReference(lx *lexer) (token, error) {
+	tok, err := lx.next()
+	if err != nil {
+		return token{}, err
+	}
+	if tok.kind != tokenIdentifier {
+		return token{}, fmt.Errorf("expected type name")
+	}
+
+	tok, err = lx.next()
+	if err != nil {
+		return token{}, err
+	}
+	for tok.kind == tokenDot {
+		tok, err = lx.next()
+		if err != nil {
+			return token{}, err
+		}
+		if tok.kind != tokenIdentifier {
+			return token{}, fmt.Errorf("expected type name after '.'")
+		}
+		tok, err = lx.next()
+		if err != nil {
+			return token{}, err
+		}
+	}
+
+	if tok.kind == tokenLess {
+		for {
+			tok, err = skipLexerTypeReference(lx)
+			if err != nil {
+				return token{}, err
+			}
+			if tok.kind != tokenComma {
+				break
+			}
+		}
+		if tok.kind != tokenGreater {
+			return token{}, fmt.Errorf("expected '>' after generic type arguments")
+		}
+		tok, err = lx.next()
+		if err != nil {
+			return token{}, err
+		}
+	}
+
+	for tok.kind == tokenLBracket {
+		tok, err = lx.next()
+		if err != nil {
+			return token{}, err
+		}
+		if tok.kind != tokenRBracket {
+			return token{}, fmt.Errorf("expected ']' in array type")
+		}
+		tok, err = lx.next()
+		if err != nil {
+			return token{}, err
+		}
+	}
+
+	return tok, nil
 }
 
 func (p *parser) parseAssignment() (Expression, error) {
