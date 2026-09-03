@@ -273,7 +273,8 @@ func decodeTypeScriptSourceFile(data []byte) (*TypeScriptSourceFile, error) {
 	fileNameIndex := readTypeScriptUint32(extendedData, extendedOffset+4)
 	pathIndex := readTypeScriptUint32(extendedData, extendedOffset+8)
 
-	view.Text, err := view.stringAt(textIndex)
+	var err error
+	view.Text, err = view.stringAt(textIndex)
 	if err != nil {
 		return nil, fmt.Errorf("typescript frontend: SourceFile text: %w", err)
 	}
