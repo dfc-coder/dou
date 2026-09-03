@@ -95,29 +95,26 @@ func (r *nativeRuntime) waitForModuleCompletion(completion *nativePromise) error
 		if completion.state != nativePromisePending {
 			break
 		}
-
-		if r.host != nil {
-			for _, task := range r.host.takePending() {
-				if err := task(); err != nil {
-					return err
-				}
-				if err := r.drainMicrotasks(); err != nil {
-					return err
-				}
-				if completion.state != nativePromisePending {
-					break
-				}
-			}
-		}
-		if completion.state != nativePromisePending {
-			break
-		}
-
-		if r.host == nil || (r.host.refs == 0 && !r.host.hasPending()) {
+		if r.host == nil {
 			return errors.New("native runtime: top-level await cannot make progress")
 		}
-		if !r.host.hasPending() {
-			<-r.host.wake
+
+		// Prefer work that is already queued. When the queue is empty, refs tells
+		// us whether a timer/I/O worker can still make progress. This mirrors the
+		// main runtime loop without the old pending-slice/wakeup machinery.
+		select {
+		case task := <-r.host.tasks:
+			if err := task(); err != nil {
+				return err
+			}
+		default:
+			if r.host.refs == 0 {
+				return errors.New("native runtime: top-level await cannot make progress")
+			}
+			task := <-r.host.tasks
+			if err := task(); err != nil {
+				return err
+			}
 		}
 	}
 
