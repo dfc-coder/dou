@@ -42,6 +42,8 @@ TS3  Delete bootstrap parser             DONE
 TS4  TypeScript compatibility baseline   DONE
 P0   Practical TypeScript Core           DONE
 M6   Binary Local I/O                    DONE
+M7   Outbound HTTP/HTTPS                 DONE
+M8   Inbound HTTP / long-lived runtime   DONE
 ```
 
 The executable compatibility baseline lives in `internal/compatibility/typescript_test.go`. It distinguishes supported behavior from explicit compatibility gaps. Those gaps remain part of the TypeScript target and form a continuous backlog while capability work proceeds.
@@ -73,6 +75,9 @@ Uint8Array byte storage needed by M6
 dou.sleep
 dou.fs.readText / writeText
 dou.fs.readFile / writeFile
+dou.http.request
+dou.http.serve
+long-lived HTTP server liveness + graceful close
 dou.args
 dou.env.get
 ```
@@ -96,6 +101,33 @@ await dou.fs.writeFile("./output.bin", data)
 ```
 
 `writeFile` snapshots the `Uint8Array` at invocation time before host work starts, so Go workers never read mutable runtime-owned byte storage concurrently.
+
+Outbound HTTP is binary-first and maps directly to Go `net/http` rather than emulating browser `fetch`:
+
+```ts
+const response = await dou.http.request("https://example.com/data", {
+  method: "POST",
+  headers: { "Content-Type": "application/octet-stream" },
+  body: new Uint8Array([0, 255, 128]),
+})
+
+console.log(response.status, response.body.length)
+```
+
+A Dou program can also own a long-lived HTTP server:
+
+```ts
+async function handle(request) {
+  return {
+    status: 200,
+    body: request.body,
+  }
+}
+
+const server = dou.http.serve("127.0.0.1:8080", handle)
+```
+
+Go HTTP goroutines only move pure Go request/response data across the host boundary. TypeScript handlers execute on the Dou runtime owner. Async handlers are supported, and `await server.close()` performs graceful shutdown.
 
 Ordinary control flow runs through Dou-owned generic instructions rather than syntax-specific runtime opcodes:
 
@@ -170,14 +202,17 @@ dou
 ├── env
 │   └── get(name: string): string | undefined
 ├── sleep(milliseconds: number): Promise<void>
-└── fs
-    ├── readText(path: string): Promise<string>
-    ├── writeText(path: string, text: string): Promise<void>
-    ├── readFile(path: string): Promise<Uint8Array>
-    └── writeFile(path: string, data: Uint8Array): Promise<void>
+├── fs
+│   ├── readText(path: string): Promise<string>
+│   ├── writeText(path: string, text: string): Promise<void>
+│   ├── readFile(path: string): Promise<Uint8Array>
+│   └── writeFile(path: string, data: Uint8Array): Promise<void>
+└── http
+    ├── request(url, options?): Promise<Response>
+    └── serve(address, handler): Server
 ```
 
-The canonical declaration is `types/dou.d.ts`.
+`Server` exposes the actual bound `address` and `close(): Promise<void>`. The canonical declaration is `types/dou.d.ts`.
 
 ## Architecture invariants
 
@@ -205,7 +240,7 @@ OS user / container / service account
       TypeScript program
 ```
 
-Dou does not claim to safely execute untrusted TypeScript code. Use external isolation when reduced authority is required.
+That now includes outbound network access and the ability to bind listening addresses allowed to the process. Dou does not claim to safely execute untrusted TypeScript code. Use external isolation when reduced authority is required.
 
 ## Canonical documentation
 
@@ -215,6 +250,10 @@ Dou does not claim to safely execute untrusted TypeScript code. Use external iso
 - [`docs/PRACTICAL-TYPESCRIPT-CORE.md`](docs/PRACTICAL-TYPESCRIPT-CORE.md) — P0 control-flow increment and its boundaries.
 - [`docs/milestones/M6/BDD.md`](docs/milestones/M6/BDD.md) — M6 binary local I/O behavior.
 - [`docs/milestones/M6/SDD.md`](docs/milestones/M6/SDD.md) — M6 ownership and implementation design.
+- [`docs/milestones/M7/BDD.md`](docs/milestones/M7/BDD.md) — M7 outbound HTTP behavior.
+- [`docs/milestones/M7/SDD.md`](docs/milestones/M7/SDD.md) — M7 HTTP client ownership and lifecycle design.
+- [`docs/milestones/M8/BDD.md`](docs/milestones/M8/BDD.md) — M8 inbound HTTP behavior.
+- [`docs/milestones/M8/SDD.md`](docs/milestones/M8/SDD.md) — M8 server ownership and long-lived runtime design.
 - [`docs/NATIVE-TYPESCRIPT-TRANSITION.md`](docs/NATIVE-TYPESCRIPT-TRANSITION.md) — JavaScript-runtime removal record.
 - [`docs/N6-NATIVE-RUNTIME-CUTOVER.md`](docs/N6-NATIVE-RUNTIME-CUTOVER.md) — N6 cutover record.
 
@@ -229,7 +268,7 @@ go test -race ./...
 CGO_ENABLED=0 go build -o dou ./cmd/dou
 ```
 
-CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, guards against a hand-written frontend parser, runs the compatibility baseline and executes module, async, top-level-await, text-file, binary-file and invocation-context smoke tests.
+CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, guards against a hand-written frontend parser, runs the compatibility baseline and executes module, async, top-level-await, text-file, binary-file, local HTTP client/server and invocation-context smoke tests.
 
 ## Roadmap
 
@@ -238,9 +277,9 @@ N0-N6  native runtime correction              DONE
 TS1-TS4 official frontend stabilization       DONE
 P0     Practical TypeScript Core              DONE
 M6     binary data through local I/O          DONE
-M7     outbound HTTP/HTTPS                    NEXT
-M8     inbound HTTP and long-lived runtime
-M9     runtime hardening
+M7     outbound HTTP/HTTPS                    DONE
+M8     inbound HTTP and long-lived runtime    DONE
+M9     runtime hardening                      NEXT
 M10    Initial Public Runtime
 ```
 
