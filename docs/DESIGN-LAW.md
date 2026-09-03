@@ -2,7 +2,7 @@
 
 **Status:** Canonical  
 **Authority:** Normative for all Dou design work  
-**Applies to:** BDDs, SDDs, ADRs, APIs, runtime, tooling, compiler/frontend work, and architectural changes  
+**Applies to:** BDDs, SDDs, ADRs, APIs, runtime, tooling, frontend/compiler work, and architectural changes  
 **Principle:** One runtime. One way.
 
 > This guide is design law for Dou. Any design that conflicts with it must be corrected explicitly before implementation continues.
@@ -24,7 +24,7 @@ Human review validates fidelity to the Thesis and this Design Law. It must not b
 
 ## 2. Native-TypeScript invariant
 
-The canonical Dou path is:
+The canonical and implemented Dou path is:
 
 ```text
 TypeScript
@@ -34,7 +34,7 @@ Dou
 Go / OS
 ```
 
-A design must not make any of the following part of Dou's canonical execution model:
+A design must not make any of the following part of Dou's execution model:
 
 ```text
 JavaScript generation for execution
@@ -45,7 +45,7 @@ a JavaScript runtime
 Node.js as an execution dependency
 ```
 
-Temporary bootstrap code may exist only while it is being removed through an explicit transition. Temporary coexistence must not introduce a general engine abstraction or a second supported runtime path.
+N6 removed the historical Goja/esbuild/tdewolff bootstrap. There is no fallback path or engine selector in the current runtime.
 
 Rejected by default:
 
@@ -60,7 +60,7 @@ NativeEngineAdapter
 --backend
 ```
 
-The existence of an old bootstrap implementation is not evidence that Dou needs interchangeable engines.
+The existence of historical bootstrap code is not evidence that Dou needs interchangeable engines.
 
 ## 3. Decision rule
 
@@ -150,7 +150,7 @@ If Dou eventually uses static type information for optimization, the optimized p
 
 ## 7. Law of executable representation
 
-Dou may use an internal executable representation because execution, suspension, continuation and future optimization require concrete runtime state.
+Dou may use an internal executable representation because execution, suspension, continuation, and future optimization require concrete runtime state.
 
 The representation must be:
 
@@ -189,7 +189,9 @@ tdewolff JS AST  = bootstrap JavaScript analysis dependency
 Dou              = owner of the product/runtime contract
 ```
 
-The native-core transition removes those bootstrap dependencies from the canonical execution path rather than wrapping them in permanent adapters.
+N6 deleted those dependencies instead of wrapping them in permanent adapters. The current runtime has no external Go module dependencies. This is not a prohibition on future dependencies; it is the current simplest complete state.
+
+CI must reject reintroduction of the previous JavaScript-execution dependency families.
 
 ## 9. Law of ownership and concurrency
 
@@ -203,19 +205,19 @@ Dou program execution has explicit ownership.
 Host results return through the runtime boundary.
 ```
 
-Worker goroutines may perform host work and carry pure Go data. They must not mutate runtime-owned execution state directly unless the ownership model explicitly allows it.
+Worker goroutines may perform host work and carry pure Go data. They must not execute or mutate runtime-owned TypeScript program state directly.
 
-Channels, mutexes, goroutines, wait groups and atomics are used for concrete invariants, not as architectural decoration.
+Channels, mutexes, goroutines, wait groups, and atomics are used for concrete invariants, not as architectural decoration.
 
-Existing mechanisms such as `Post`, `Ref`, `Unref` and run-state publication gates are retained only where they solve real execution/liveness problems after Goja is removed.
+The native runtime may retain mechanisms analogous to historical `Post`, `Ref`, `Unref`, and run-state publication gates only where they solve real execution, liveness, cancellation, or stale-completion problems.
 
 ## 10. Law of async behavior
 
 Async semantics exposed to TypeScript belong to Dou.
 
-The runtime must explicitly own the behavior required by the accepted contract, including continuation scheduling and `await` resume semantics.
+The runtime explicitly owns the behavior required by the accepted contract, including Promise state, continuation scheduling, and `await` resume semantics.
 
-Do not add a general scheduler, timer manager, task framework or reactor when a small queue plus Go primitives solve the current requirement.
+Do not add a general scheduler, timer manager, task framework, or reactor when a small queue plus Go primitives solve the current requirement.
 
 The implementation may distinguish:
 
@@ -225,7 +227,7 @@ future host work
 microtask/continuation work
 ```
 
-only when the language/runtime behavior requires that distinction.
+only when language/runtime behavior requires that distinction.
 
 Ordering guarantees must be tested where they are observable.
 
@@ -239,8 +241,6 @@ program/runtime failure              → Dou runtime error value / propagated er
 broken internal invariant            → panic
 ```
 
-During the bootstrap transition, Goja-specific exceptions may still exist in old code. They are historical implementation mechanics, not canonical error architecture.
-
 Rules:
 
 - never ignore an `error` without an explicit reason;
@@ -248,6 +248,8 @@ Rules:
 - do not add a global `recover` that hides broken invariants;
 - diagnostics should preserve source identity where available;
 - host failures should cross the TypeScript boundary in one predictable native form.
+
+Goja-specific exception handling is historical bootstrap behavior and is not present in the current canonical runtime.
 
 ## 12. Law of one path
 
@@ -261,7 +263,7 @@ Examples of things that do not justify a second path:
 migration convenience
 benchmark experimentation
 possible future compatibility
-old bootstrap implementation
+historical bootstrap implementation
 possible future JIT
 ```
 
@@ -286,11 +288,9 @@ Prefer:
 
 If explaining the flow requires first explaining a framework Dou invented, simplify the design.
 
-## 14. Runtime/front-end package discipline
+## 14. Runtime/frontend package discipline
 
-The repository should grow by responsibility, not by compiler fashion.
-
-The current preferred top-level implementation responsibilities are:
+The preferred top-level implementation responsibilities are:
 
 ```text
 internal/frontend   parse and represent accepted TypeScript syntax
@@ -315,11 +315,9 @@ compiler_pipeline
 
 A future package split is allowed when one existing package acquires two genuinely independent responsibilities and the split makes the main flow simpler.
 
-## 15. Transition discipline
+## 15. Migration discipline
 
-The native-core transition is not permission to redesign every part of Dou.
-
-The migration follows this rule:
+The native-core migration followed this rule:
 
 ```text
 KEEP   product behavior already correct
@@ -328,13 +326,13 @@ DELETE JavaScript-specific bootstrap plumbing
 NEW    only the native execution primitives required to regain parity
 ```
 
-The M0-M5 end-to-end tests are behavioral evidence. Tests that assert Goja or generated-JavaScript internals must be rewritten; tests that assert user-visible behavior should survive wherever possible.
+N6 completed that migration. Accepted M0-M5 user-visible tests now run on the sole native execution path, and JavaScript execution dependencies are removed.
 
-The transition branch is merge-ready only when accepted M0-M5 behavior is green on the native path and JavaScript execution dependencies are removed.
+Future migrations must follow the same principle: temporary compatibility machinery must not become permanent architecture without a demonstrated product requirement.
 
 ## 16. Rule for studying other runtimes and compilers
 
-Dou may study Go, TypeScript-Go, V8, Goja, QuickJS, Bun, Deno, Node, Bento, Lua, Python, JVM implementations, WASM runtimes and compiler literature.
+Dou may study Go, TypeScript-Go, V8, Goja, QuickJS, Bun, Deno, Node, Bento, Lua, Python, JVM implementations, WASM runtimes, and compiler literature.
 
 Ask:
 
@@ -443,15 +441,15 @@ A Dou design is not ready for implementation until:
 
 This Design Law and `THESIS.md` take precedence over accidental or historical implementation choices.
 
-If an earlier BDD, SDD, README, test, existing code path, or external reference conflicts with the native-TypeScript invariant, the conflict must be classified explicitly:
+If an earlier BDD, SDD, README, test, existing code path, or external reference conflicts with the native-TypeScript invariant, classify the conflict explicitly:
 
 ```text
 product behavior worth preserving
 or
-bootstrap implementation detail to replace
+historical implementation detail to replace
 ```
 
-Do not preserve an engine-specific mechanism merely because tests currently encode it.
+Do not preserve an engine-specific mechanism merely because an old document or test once encoded it.
 
 ## 22. Final rule
 
