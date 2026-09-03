@@ -41,6 +41,7 @@ TS2  Official AST lowering               DONE
 TS3  Delete bootstrap parser             DONE
 TS4  TypeScript compatibility baseline   DONE
 P0   Practical TypeScript Core           DONE
+M6   Binary Local I/O                    DONE
 ```
 
 The executable compatibility baseline lives in `internal/compatibility/typescript_test.go`. It distinguishes supported behavior from explicit compatibility gaps. Those gaps remain part of the TypeScript target and form a continuous backlog while capability work proceeds.
@@ -68,8 +69,10 @@ a native Promise implementation
 async / await
 top-level await
 async module evaluation
+Uint8Array byte storage needed by M6
 dou.sleep
 dou.fs.readText / writeText
+dou.fs.readFile / writeFile
 dou.args
 dou.env.get
 ```
@@ -84,7 +87,17 @@ console.log(await read("./input.txt"))
 
 A dependency that suspends during module evaluation completes before its importer is evaluated.
 
-Ordinary control flow now runs through Dou-owned generic instructions rather than syntax-specific runtime opcodes:
+Binary local I/O preserves arbitrary bytes without UTF-8 conversion:
+
+```ts
+const data = await dou.fs.readFile("./input.bin")
+console.log(data instanceof Uint8Array, data.length)
+await dou.fs.writeFile("./output.bin", data)
+```
+
+`writeFile` snapshots the `Uint8Array` at invocation time before host work starts, so Go workers never read mutable runtime-owned byte storage concurrently.
+
+Ordinary control flow runs through Dou-owned generic instructions rather than syntax-specific runtime opcodes:
 
 ```ts
 let total = 0
@@ -145,6 +158,8 @@ The official frontend parses the declared TypeScript language version. Dou's cur
 
 Those are measured implementation gaps, not permanent exclusions.
 
+M6's `Uint8Array` implementation is the minimum standard byte-container behavior required for binary local I/O; broader TypedArray/ArrayBuffer behavior remains part of the TypeScript/ECMAScript compatibility backlog rather than a deliberate exclusion.
+
 Semantic type-check rejection is separate from syntax compatibility. Dou currently asks the official frontend for syntactic diagnostics; annotations do not automatically become runtime assertions.
 
 ## Host surface
@@ -157,7 +172,9 @@ dou
 ├── sleep(milliseconds: number): Promise<void>
 └── fs
     ├── readText(path: string): Promise<string>
-    └── writeText(path: string, text: string): Promise<void>
+    ├── writeText(path: string, text: string): Promise<void>
+    ├── readFile(path: string): Promise<Uint8Array>
+    └── writeFile(path: string, data: Uint8Array): Promise<void>
 ```
 
 The canonical declaration is `types/dou.d.ts`.
@@ -196,6 +213,8 @@ Dou does not claim to safely execute untrusted TypeScript code. Use external iso
 - [`docs/THESIS.md`](docs/THESIS.md) — what Dou is and the TypeScript compatibility invariant.
 - [`docs/TYPESCRIPT-FRONTEND.md`](docs/TYPESCRIPT-FRONTEND.md) — completed TS1-TS4 frontend stabilization track.
 - [`docs/PRACTICAL-TYPESCRIPT-CORE.md`](docs/PRACTICAL-TYPESCRIPT-CORE.md) — P0 control-flow increment and its boundaries.
+- [`docs/milestones/M6/BDD.md`](docs/milestones/M6/BDD.md) — M6 binary local I/O behavior.
+- [`docs/milestones/M6/SDD.md`](docs/milestones/M6/SDD.md) — M6 ownership and implementation design.
 - [`docs/NATIVE-TYPESCRIPT-TRANSITION.md`](docs/NATIVE-TYPESCRIPT-TRANSITION.md) — JavaScript-runtime removal record.
 - [`docs/N6-NATIVE-RUNTIME-CUTOVER.md`](docs/N6-NATIVE-RUNTIME-CUTOVER.md) — N6 cutover record.
 
@@ -210,7 +229,7 @@ go test -race ./...
 CGO_ENABLED=0 go build -o dou ./cmd/dou
 ```
 
-CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, guards against a hand-written frontend parser, runs the compatibility baseline and executes module, async, top-level-await, filesystem and invocation-context smoke tests.
+CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, guards against a hand-written frontend parser, runs the compatibility baseline and executes module, async, top-level-await, text-file, binary-file and invocation-context smoke tests.
 
 ## Roadmap
 
@@ -218,8 +237,8 @@ CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaS
 N0-N6  native runtime correction              DONE
 TS1-TS4 official frontend stabilization       DONE
 P0     Practical TypeScript Core              DONE
-M6     binary data through local I/O          NEXT
-M7     outbound HTTP/HTTPS
+M6     binary data through local I/O          DONE
+M7     outbound HTTP/HTTPS                    NEXT
 M8     inbound HTTP and long-lived runtime
 M9     runtime hardening
 M10    Initial Public Runtime
