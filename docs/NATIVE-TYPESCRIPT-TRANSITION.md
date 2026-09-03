@@ -10,8 +10,8 @@
 N0  Canonical native-TypeScript invariant     DONE
 N1  Native synchronous execution proof        DONE
 N2  Native modules                            DONE
-N3  Native runtime semantics                  NEXT
-N4  Native async                              PENDING
+N3  Native runtime semantics                  DONE
+N4  Native async                              NEXT
 N5  Host parity / M0-M5 parity               PENDING
 N6  Remove JavaScript dependencies            PENDING
 ```
@@ -100,7 +100,7 @@ This path does not invoke esbuild, a JavaScript AST, or Goja.
 
 ## N2 — Native modules — DONE
 
-The native path now owns module parsing, graph construction, linking and execution directly from TypeScript syntax.
+The native path owns module parsing, graph construction, linking and execution directly from TypeScript syntax.
 
 Implemented behavior:
 
@@ -145,27 +145,56 @@ runtime.RunNative
 
 Verified native examples include imported constants, aliases, side-effect ordering, shared dependency initialization, exported functions and exported classes with static methods.
 
-N2 also includes only the minimal function/class mechanics required to preserve existing M1 examples. Broader runtime behavior remains N3.
+## N3 — Native runtime semantics — DONE
 
-## N3 — Native runtime semantics — NEXT
+The synchronous native runtime now owns the language behavior required by the current transition contract instead of delegating it to a JavaScript engine.
 
-Implement only behavior required by accepted M0-M5 tests:
+Implemented and verified:
 
 ```text
-remaining primitive/operator semantics
-arrays and ordinary objects
-property/index access
-closures required by current tests
+primitive values and arithmetic
+strict equality / inequality
+typeof and unary operators
+arrays
+ordinary objects
+property access and mutation
+index access and mutation
+array length / join / push / Array.isArray
+functions and returns
+lexical closure environments
 arrow functions
+class static methods
 template strings
+new Error / TypeError / RangeError
 throw / try / catch
-Error / TypeError / RangeError
-other synchronous behavior currently exercised by M0-M5
+Error name/message and instanceof behavior
+boxed String / Number objects required by existing validation scenarios
 ```
 
-Do not expand into full ECMAScript or a compiler framework.
+Representative native proofs include:
 
-## N4 — Native async
+```ts
+function makeAdder(x: number) {
+  return (y: number) => x + y
+}
+
+const add20 = makeAdder(20)
+console.log(add20(22))
+```
+
+and:
+
+```ts
+try {
+  throw new TypeError("boom")
+} catch (err) {
+  console.log(err.name, err.message, err instanceof Error)
+}
+```
+
+The implementation remains deliberately bounded to behavior needed by Dou's accepted contract. N3 does not introduce a general ECMAScript engine, JIT, compiler framework, custom GC, or Node compatibility.
+
+## N4 — Native async — NEXT
 
 Regain accepted M2 behavior:
 
@@ -180,6 +209,8 @@ continuation ordering
 unhandled rejection propagation
 fatal-run teardown
 ```
+
+N4 must reuse the existing Go host-work lifecycle where it remains valid while replacing Goja Promise jobs and continuations with Dou-owned state.
 
 ## N5 — Host parity
 
