@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
@@ -17,11 +18,14 @@ type nativeHostRunState struct {
 	mu      sync.Mutex
 	closed  bool
 	done    chan struct{}
+	ctx     context.Context
+	cancel  context.CancelFunc
 	workers sync.WaitGroup
 }
 
 func newNativeHostRunState() *nativeHostRunState {
-	return &nativeHostRunState{done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &nativeHostRunState{done: make(chan struct{}), ctx: ctx, cancel: cancel}
 }
 
 func (s *nativeHostRunState) post(host *nativeHostRuntime, task nativeHostTask) bool {
@@ -43,6 +47,7 @@ func (s *nativeHostRunState) close() {
 		return
 	}
 	s.closed = true
+	s.cancel()
 	close(s.done)
 }
 
