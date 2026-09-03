@@ -553,6 +553,9 @@ func (f *nativeFrame) construct(callee NativeValue, args []NativeValue) (NativeV
 	if callee.Kind != NativeBuiltinValue || callee.Builtin == nil {
 		return NativeValue{}, nativeTypeError("value of type %s is not constructible", nativeTypeName(callee))
 	}
+	if value, handled, err := constructNativeWeb(callee, args); handled {
+		return value, err
+	}
 	name := callee.Builtin.name
 	message := ""
 	if len(args) > 0 && args[0].Kind != NativeUndefined {
@@ -639,6 +642,9 @@ func (f *nativeFrame) callBuiltin(builtin *nativeBuiltin, args []NativeValue) (N
 }
 
 func (f *nativeFrame) loadProperty(value NativeValue, property string) (NativeValue, error) {
+	if result, handled, err := nativeWebProperty(value, property); handled {
+		return result, err
+	}
 	if result, handled, err := nativeBytesProperty(value, property); handled {
 		return result, err
 	}
@@ -755,7 +761,7 @@ func (f *nativeFrame) storeIndex(value, index, assigned NativeValue) error {
 		}
 		for len(value.Array.elements) <= i {
 			value.Array.elements = append(value.Array.elements, NativeValue{Kind: NativeUndefined})
-		}
+			}
 		value.Array.elements[i] = assigned
 		return nil
 	case NativeObjectValue:
@@ -903,7 +909,7 @@ func nativeInstanceOf(value, constructor NativeValue) (bool, error) {
 	switch name {
 	case "Error":
 		return value.Kind == NativeErrorValue, nil
-	case "TypeError", "RangeError":
+	case "TypeError", "RangeError", "SyntaxError":
 		return value.Kind == NativeErrorValue && value.Error != nil && value.Error.name == name, nil
 	case "String", "Number":
 		if value.Kind != NativeObjectValue || value.Object == nil {
@@ -913,6 +919,12 @@ func nativeInstanceOf(value, constructor NativeValue) (bool, error) {
 		return ok && boxed.Kind == NativeString && boxed.String == name, nil
 	case "Uint8Array":
 		return value.Kind == NativeUint8ArrayValue && value.Bytes != nil, nil
+	case "TextEncoder", "TextDecoder":
+		if value.Kind != NativeObjectValue || value.Object == nil {
+			return false, nil
+		}
+		kind, ok := value.Object["__webType"]
+		return ok && kind.Kind == NativeString && kind.String == name, nil
 	default:
 		return false, nativeTypeError("unsupported instanceof constructor %s", name)
 	}
