@@ -72,6 +72,8 @@ func newNativeHostRuntime(args []string) *nativeHostRuntime {
 	fs := NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
 		"readText":  nativeBuiltinValue("dou.fs.readText", NativeValue{}),
 		"writeText": nativeBuiltinValue("dou.fs.writeText", NativeValue{}),
+		"readFile":  nativeBuiltinValue("dou.fs.readFile", NativeValue{}),
+		"writeFile": nativeBuiltinValue("dou.fs.writeFile", NativeValue{}),
 	}}
 	host.dou = NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
 		"args":  {Kind: NativeArrayValue, Array: &nativeArray{elements: argValues}},
@@ -188,6 +190,12 @@ func (f *nativeFrame) callHostBuiltin(builtin *nativeBuiltin, args []NativeValue
 		return value, true, err
 	case "dou.fs.writeText":
 		value, err := f.nativeWriteText(args)
+		return value, true, err
+	case "dou.fs.readFile":
+		value, err := f.nativeReadFile(args)
+		return value, true, err
+	case "dou.fs.writeFile":
+		value, err := f.nativeWriteFile(args)
 		return value, true, err
 	default:
 		return NativeValue{}, false, nil
@@ -325,6 +333,79 @@ func (f *nativeFrame) nativeWriteText(args []NativeValue) (NativeValue, error) {
 			return nil
 		})
 	}()
+	return nativePromiseValue(promise), nil
+}
+
+func (f *nativeFrame) nativeReadFile(args []NativeValue) (NativeValue, error) {
+	path, err := nativeHostStringArg(args, 0, "dou.fs.readFile", "path")
+	if err != nil {
+		return NativeValue{}, err
+	}
+	if f.runtime.host == nil {
+		return NativeValue{}, fmt.Errorf("%s: native runtime: dou.fs.readFile without host runtime", f.path)
+	}
+
+	host := f.runtime.host
+	state := host.state
+	promise := f.runtime.newPromise()
+	host.ref()
+	state.workers.Add(1)
+	go func() {
+		defer state.workers.Done()
+
+		data, readErr := os.ReadFile(path)
+		state.post(host, func() error {
+			defer host.unref()
+			if readErr != nil {
+				f.runtime.rejectPromise(promise, nativeErrorValue("Error", fmt.Sprintf("dou.fs.readFile %q: %v", path, readErr)))
+				return nil
+			}
+			// os.ReadFile owns data. The worker transfers that pure Go slice to
+			// the runtime task; after this point the Uint8Array owns it.
+			f.runtime.resolvePromise(promise, nativeBytesValue(data))
+			return nil
+		})
+	}()
+	return nativePromiseValue(promise), nil
+}
+
+func (f *nativeFrame) nativeWriteFile(args []NativeValue) (NativeValue, error) {
+	path, err := nativeHostStringArg(args, 0, "dou.fs.writeFile", "path")
+	if err != nil {
+		return NativeValue{}, err
+	}
+	if len(args) < 2 {
+		return NativeValue{}, nativeTypeError("dou.fs.writeFile: data must be a Uint8Array")
+	}
+	data, err := nativeBytesSnapshot(args[1], "dou.fs.writeFile")
+	if err != nil {
+		return NativeValue{}, err
+	}
+	if f.runtime.host == nil {
+		return NativeValue{}, fmt.Errorf("%s: native runtime: dou.fs.writeFile without host runtime", f.path)
+	}
+
+	host := f.runtime.host
+	state := host.state
+	promise := f.runtime.newPromise()
+	host.ref()
+	state.workers.Add(1)
+	go func(data []byte) {
+		defer state.workers.Done()
+
+		// data is an invocation-time snapshot. Host workers never read mutable
+		// runtime-owned Uint8Array storage.
+		writeErr := os.WriteFile(path, data, 0o666)
+		state.post(host, func() error {
+			defer host.unref()
+			if writeErr != nil {
+				f.runtime.rejectPromise(promise, nativeErrorValue("Error", fmt.Sprintf("dou.fs.writeFile %q: %v", path, writeErr)))
+				return nil
+			}
+			f.runtime.resolvePromise(promise, NativeValue{Kind: NativeUndefined})
+			return nil
+		})
+	}(data)
 	return nativePromiseValue(promise), nil
 }
 
