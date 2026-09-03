@@ -1,17 +1,15 @@
 # N6 — Native Runtime Cutover
 
-**Status:** Complete, frontend validation continuing  
+**Status:** Complete  
 **Branch:** `feat/native-typescript-core`  
 **Scope:** Remove the JavaScript bootstrap after native M0-M5 parity.
 
 ## Goal
 
-N6 makes the native TypeScript path the only implementation shipped by Dou.
+N6 made the native TypeScript path the only execution implementation shipped by Dou.
 
 ```text
 TypeScript
-   ↓
-Dou frontend
    ↓
 Dou executable program
    ↓
@@ -20,7 +18,7 @@ Dou runtime
 Go / OS
 ```
 
-N6 removes, rather than abstracts, the bootstrap path.
+N6 removed, rather than abstracted, the JavaScript bootstrap path.
 
 ## Completed changes
 
@@ -30,16 +28,13 @@ DELETE  JavaScript AST analysis and wrapper generation
 DELETE  Goja runtime, Promise and host adapters
 DELETE  bootstrap-only tests
 DELETE  Goja/esbuild/tdewolff dependencies
-KEEP    accepted M0-M5 CLI behavior
-KEEP    native module graph and program contract
+KEEP    native module/runtime behavior
 KEEP    native async / host-work lifecycle
-KEEP    Pure Go / CGO-disabled build
+KEEP    Pure Go / CGO-disabled Dou build
 ADD     CI guard against JavaScript execution dependencies
 ```
 
 ## Canonical API after cutover
-
-The product path reads plainly:
 
 ```go
 program, err := module.Build(filename)
@@ -49,58 +44,93 @@ if err != nil {
 return runtime.Run(program, stdout, args...)
 ```
 
-`Native*` implementation names may remain internally where renaming adds risk without changing architecture. They no longer identify an alternate engine; there is only one runtime path.
+There is one runtime path.
 
-## Acceptance
+## N6 acceptance
 
 ```text
 [x] CLI uses module.Build + runtime.Run
-[x] accepted M0-M5 tests pass
-[x] go test ./... passes
-[x] go test -race ./... passes
-[x] CGO_ENABLED=0 go build ./cmd/dou passes
-[x] module/async/fs/invocation smoke tests pass
+[x] accepted M0-M5 tests passed on native execution
+[x] go test ./... passed
+[x] go test -race ./... passed
+[x] CGO_ENABLED=0 go build ./cmd/dou passed
+[x] module/async/fs/invocation smoke tests passed
 [x] go.mod has no Goja/esbuild/tdewolff dependency
 [x] Go source has no Goja/esbuild/tdewolff import
-[x] bootstrap source files are deleted
-[x] README/THESIS/Design Law describe the final native implementation
+[x] JavaScript bootstrap source files are deleted
 ```
 
-## Post-cutover frontend validation
+## Post-N6 TypeScript frontend correction
 
-N6 proves that JavaScript is gone from Dou's execution architecture. It does not imply that the native frontend already accepts every TypeScript grammar form.
+Real-program validation after N6 exposed a different issue: a hand-written TypeScript parser makes language coverage depend on which grammar cases Dou has manually implemented.
 
-Real-program validation after the cutover found a missing TypeScript type-syntax case involving `<...>` generic type arguments. That is a frontend language-coverage defect, not a JavaScript fallback requirement. It must be fixed in the native frontend with a regression test before PR #7 is merged.
+That is incompatible with the stronger product requirement:
 
-This distinction is deliberate:
+> **Dou targets the complete TypeScript language version it declares.**
+
+The correction is not to reintroduce JavaScript and not to keep extending a second permanent TypeScript grammar. Dou now uses Microsoft's **native TypeScript compiler API** as the syntax authority.
 
 ```text
-architecture cutover     COMPLETE
-JavaScript dependency    REMOVED
-native frontend coverage GROWS FROM REAL ACCEPTED TYPESCRIPT
+TypeScript source
+      ↓
+Microsoft native tsc --api
+      ↓
+Dou frontend bridge
+      ↓
+Dou lowering
+      ↓
+Dou runtime
 ```
+
+The compiler is pinned to an exact revision, runs as native code, and is never asked to emit JavaScript for execution.
+
+The hand-written parser remains only as a temporary lowering bridge until Dou consumes the official AST/program representation directly.
+
+## Top-level await
+
+Post-N6 compatibility work also removed the historical Dou prohibition on top-level await.
+
+Top-level await now belongs to native module execution:
+
+```text
+module evaluation
+      ↓
+await
+      ↓
+suspend module
+      ↓
+settle Promise / host work
+      ↓
+resume module
+      ↓
+initialize exports
+      ↓
+evaluate dependents
+```
+
+This requires no JavaScript target and no JavaScript engine.
 
 ## How would the creators of Go do it?
 
 ### Applicable principles
-- Keep one obvious implementation path.
+- Keep one obvious execution path.
 - Delete obsolete compatibility machinery instead of preserving it behind abstractions.
-- Prefer concrete code and standard-library primitives.
-- Keep migration complexity out of the final product.
+- Reuse an authoritative implementation when duplicating it would add large maintenance cost.
+- Isolate unstable external APIs behind a small package boundary.
+- Keep runtime ownership explicit.
 
-### Application to N6
-- No `Engine` interface is introduced.
-- No runtime selector is introduced.
-- No JavaScript fallback is retained.
-- The old implementation was deleted once the native path passed the accepted behavioral tests.
-- New TypeScript syntax discovered by real programs is added to the native frontend directly, not routed through a legacy engine.
+### Application
+- No `Engine` interface exists.
+- No runtime selector exists.
+- No JavaScript fallback exists.
+- Microsoft owns TypeScript grammar.
+- Dou owns lowering and execution.
+- The unstable compiler API is pinned and isolated under `internal/frontend`.
 
-### Native-TypeScript impact
-N6 is the point where the repository implementation matches the native-TypeScript invariant rather than merely having a native path beside historical bootstrap code.
+### Complexity avoided
 
-### Complexity we avoid
 ```text
-Engine interface
+second permanent TypeScript grammar
 Goja adapter
 backend selector
 compatibility mode
@@ -108,5 +138,4 @@ legacy runtime flag
 permanent dual test matrix
 ```
 
-### Deviations
-- None.
+N6 remains complete: **JavaScript is not part of Dou's execution architecture.**
