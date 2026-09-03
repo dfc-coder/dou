@@ -1,10 +1,10 @@
 # Native TypeScript Core Transition
 
-**Status:** Complete  
+**Status:** JavaScript-runtime removal complete; official TypeScript frontend integration active  
 **Branch:** `feat/native-typescript-core`  
 **Governed by:** [`THESIS.md`](THESIS.md) and [`DESIGN-LAW.md`](DESIGN-LAW.md)
 
-## Progress
+## Completed native-runtime correction
 
 ```text
 N0  Canonical native-TypeScript invariant     DONE
@@ -16,25 +16,28 @@ N5  Host parity / M0-M5 parity               DONE
 N6  Remove JavaScript dependencies            DONE
 ```
 
-## Result
+N0-N6 removed JavaScript from the execution architecture. Post-N6 compatibility work now delegates TypeScript language parsing to Microsoft's native compiler instead of growing a permanent Dou-specific grammar.
 
-The product execution path is now:
+## Current product path
 
 ```text
 TypeScript source
       ↓
-Dou native frontend
+Microsoft native TypeScript API
+      ├─ parse the complete program
+      └─ return syntactic diagnostics
+      ↓
+Dou frontend bridge
+      ↓
+Dou lowering
       ↓
 module.Build
-      ├─ parse TypeScript
-      ├─ validate the complete graph
-      ├─ enforce Dou program-contract rules
-      └─ produce Dou executable instructions
       ↓
 runtime.Run
       ├─ Dou values / frames / closures
       ├─ native Promise state + microtasks
       ├─ async / await suspension and resume
+      ├─ top-level await / async module evaluation
       ├─ host-work liveness and cancellation
       ├─ dou.sleep
       ├─ dou.fs.readText / writeText
@@ -44,131 +47,75 @@ runtime.Run
 Go / OS
 ```
 
-There is no generated JavaScript, JavaScript AST, JavaScript module wrapper, JavaScript engine, runtime selector, or fallback path in the implementation.
+There is no generated JavaScript, JavaScript AST execution model, JavaScript module wrapper, JavaScript engine, runtime selector, or fallback path.
 
-## N0 — Canonical invariant — DONE
+## Why the official TypeScript frontend was added
 
-The canonical architecture was corrected to make the original invariant explicit:
+Real-program validation exposed a structural flaw in treating the bootstrap parser as the language boundary: valid TypeScript such as `Promise<string>` could be rejected simply because Dou had not hand-written that grammar case yet.
 
-```text
-TypeScript → Dou → Go
-```
+The corrected rule is:
 
-JavaScript is not an execution representation or dependency of Dou.
+> **Valid TypeScript belongs to Dou's compatibility target. Unsupported valid syntax is an implementation gap, not a product restriction.**
 
-## N1 — Native synchronous execution — DONE
+The Microsoft compiler is therefore the syntax authority. Dou does not ask it to emit JavaScript.
 
-Dou introduced a native TypeScript parser, executable instruction representation, and synchronous runtime. The first proof executed arithmetic and `console.log` without generating JavaScript.
+The current API revision is pinned in `internal/frontend/typescript_api.go`. The integration uses the native compiler's `--api --async` JSON-RPC endpoint and is isolated entirely under `internal/frontend`.
 
-## N2 — Native modules — DONE
+## Transitional lowering parser
 
-The native path owns:
+The hand-written parser remains temporarily in the lowering path because Dou's executable instructions are still produced from its bootstrap AST.
 
 ```text
-explicit relative .ts imports
-named imports and aliases
-side-effect imports
-named const/function/class exports
-complete graph validation
-cycle rejection
-missing named-export rejection
-dependency-first initialization
-shared-module initialize-once behavior
+official TypeScript API   = canonical syntax authority
+bootstrap Dou parser      = temporary lowering bridge
+Dou runtime               = sole execution implementation
 ```
 
-## N3 — Native runtime semantics — DONE
-
-The runtime owns the synchronous behavior needed by the accepted M0-M5 contract:
+The deletion target is explicit:
 
 ```text
-primitive values and arithmetic
-strict equality / inequality
-typeof and unary operators
-arrays and ordinary objects
-property/index access and mutation
-functions and lexical closures
-arrow functions
-class static methods
-template strings
-Error / TypeError / RangeError
-throw / try / catch
-required String / Number wrappers
+Microsoft AST/program information
+          ↓
+Dou lowering
 ```
 
-## N4 — Native async — DONE
+The bootstrap parser is not a selectable frontend and is not a permanent TypeScript dialect.
 
-Dou owns the async behavior required by M2:
+## Top-level await correction
+
+The historical M4 rule rejecting top-level await was removed. That restriction was tied to the previous bootstrap assumptions and is not appropriate for a native TypeScript runtime.
+
+Dou now evaluates modules asynchronously when required:
 
 ```text
-Promise pending / fulfilled / rejected
-then / catch
-Promise.resolve / reject / all
-async functions
-await suspension and frame resume
-Promise chaining/adoption
-microtask continuation ordering
-rejected-await catch behavior
-unhandled rejection propagation
+dependency module
+      ↓
+encounters top-level await
+      ↓
+module evaluation suspends
+      ↓
+Promise / host work completes
+      ↓
+module resumes and exports initialize
+      ↓
+dependent module evaluates
 ```
 
-Program state remains under one execution owner. Go workers do not execute TypeScript state.
+The runtime does not implement TLA by wrapping source in JavaScript or by delegating execution to the TypeScript compiler.
 
-## N5 — Host parity — DONE
+## N0-N6 historical result
 
-The native runtime owns the M0-M5 host boundary:
-
-```text
-dou.sleep
-dou.fs.readText
-dou.fs.writeText
-dou.args
-dou.env.get
-```
-
-Preserved and verified:
-
-```text
-UTF-8 argument validation
-process environment lookup
-process working-directory filesystem authority
-UTF-8 text reads
-text writes
-host-work liveness
-zero-delay Promise ordering
-multiple outstanding host operations
-fatal-run timer cancellation
-completion posting back to the execution owner
-host failure rejection propagation
-whole-program validation before side effects
-```
-
-## N6 — Remove JavaScript dependencies — DONE
-
-N6 removed the bootstrap rather than preserving it behind an abstraction.
-
-Deleted from production:
+N6 deleted:
 
 ```text
 esbuild TypeScript → JavaScript transform
 JavaScript AST parsing/validation
 JavaScript module wrapper generation
 Goja runtime / Promise / host bridges
-bootstrap-only runtime tests
+bootstrap-only JavaScript runtime tests
 ```
 
-Removed direct and transitive JavaScript execution dependencies from the module definition. `go.sum` is no longer required because the current runtime has no external Go module dependencies.
-
-Canonical product entrypoints now read:
-
-```go
-program, err := module.Build(filename)
-if err != nil {
-    return err
-}
-return runtime.Run(program, stdout, args...)
-```
-
-A CI guard rejects future imports or `go.mod` entries for:
+The CI dependency guard still rejects:
 
 ```text
 github.com/dop251/goja
@@ -178,79 +125,59 @@ github.com/tdewolff/parse
 
 No `Engine`, adapter, selector, compatibility mode, or dual-runtime architecture was introduced.
 
-## Verification
+## Verification target
 
-The completed N6 implementation passes:
-
-```text
-[x] Native TypeScript dependency guard
-[x] go test ./...
-[x] go test -race ./...
-[x] CGO_ENABLED=0 go build ./cmd/dou
-[x] module smoke test
-[x] async smoke test
-[x] filesystem smoke test
-[x] invocation-context smoke test
-```
-
-Merge gate:
+The post-N6 frontend/TLA integration must pass:
 
 ```text
-[x] accepted M0-M5 user-visible tests pass on native execution
-[x] CLI uses only native execution
-[x] no alternate engine/backend selector exists
-[x] JavaScript generation path deleted
-[x] JavaScript AST path deleted
-[x] Goja runtime path deleted
-[x] Goja/esbuild/tdewolff direct dependencies deleted
-[x] dependency reintroduction CI guard exists
-[x] Pure Go build remains green
-[x] race tests remain green
-[x] README/THESIS/Design Law match implementation
+[ ] install exact pinned Microsoft native TypeScript compiler
+[ ] official frontend API accepts complete test programs
+[ ] go test ./...
+[ ] go test -race ./...
+[ ] CGO_ENABLED=0 go build ./cmd/dou
+[ ] module smoke test
+[ ] async smoke test
+[ ] top-level-await + Promise<string> + filesystem smoke test
+[ ] filesystem smoke test
+[ ] invocation-context smoke test
 ```
 
-## Repository shape
+The PR remains Draft until this gate is green.
 
-The implementation remains deliberately small:
+## Compatibility target
+
+The TypeScript compatibility target is larger than the currently implemented lowering/runtime surface.
+
+Known bootstrap-era gaps such as default imports, dynamic imports, some module-resolution modes, mutable live bindings, and unimplemented runtime syntax are no longer described as permanent exclusions. They are compatibility work.
+
+The product rule is now:
 
 ```text
-internal/frontend   TypeScript syntax model and parser
-internal/module     graph + validation + executable program
-internal/runtime    values + frames + instructions + async + host boundary
-cmd/dou             process orchestration and diagnostics
+TypeScript declares language behavior
+             ↓
+Dou compatibility tests expose gaps
+             ↓
+Dou implements the missing lowering/runtime behavior
 ```
 
-Internal `Native*` identifiers that remain are implementation names, not alternate-engine names. There is only one execution implementation. Renaming them is not required to establish architectural correctness and should only be done when it improves clarity without creating migration risk.
-
-## Capability roadmap resumes
-
-The architectural correction is complete. Product capability development resumes at M6:
+not:
 
 ```text
-M6   Binary data through local I/O
-M7   Outbound HTTP/HTTPS
-M8   Inbound HTTP and long-lived runtime
-M9   Runtime hardening
-M10  Initial Public Runtime
- ↓
-Dou v0.1.0
+Dou tests choose which TypeScript features exist
 ```
 
-The N-series was a bounded correction, not a second permanent roadmap.
+## Capability roadmap
 
-## Deliberately deferred
+The JavaScript-removal N-series remains complete. TypeScript compatibility work is active and takes precedence when a real valid TypeScript program exposes a frontend/lowering/runtime gap.
 
 ```text
-JIT
-AOT
-Cranelift
-LLVM
-Rust runtime rewrite
-custom garbage collector
-Node compatibility
-package manager
-full TypeScript semantic checker
-engine abstraction
+N0-N6  JavaScript-free native runtime         DONE
+TS     official frontend / compatibility      ACTIVE
+M6     binary data through local I/O
+M7     outbound HTTP/HTTPS
+M8     inbound HTTP and long-lived runtime
+M9     runtime hardening
+M10    Initial Public Runtime
 ```
 
-The transition is complete: **Dou executes TypeScript without depending on JavaScript.**
+The invariant remains: **Dou executes TypeScript without executing JavaScript.**
