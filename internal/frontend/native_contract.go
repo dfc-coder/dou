@@ -1,34 +1,18 @@
 package frontend
 
-import "fmt"
-
-// ValidateNativeSourceContract enforces source-level rules that are part of
-// Dou's program contract and must fail before program execution begins.
+// ValidateNativeSourceContract is retained for internal compatibility with the
+// pre-TS3 module helpers. It does not lex or parse TypeScript; contract checks
+// are evaluated from Microsoft's official SourceFile AST.
 func ValidateNativeSourceContract(filename string, source []byte) error {
-	lex := newLexer(filename, source)
-	for {
-		tok, err := lex.next()
-		if err != nil {
-			return err
-		}
-		if tok.kind == tokenEOF {
-			return nil
-		}
-		if tok.kind != tokenExport {
-			continue
-		}
-
-		next, err := lex.next()
-		if err != nil {
-			return err
-		}
-		if next.kind == tokenLet {
-			return fmt.Errorf(
-				"%s:%d:%d: mutable runtime exports are not supported by Dou",
-				filename,
-				next.line,
-				next.col,
-			)
-		}
+	path, cleanup, err := materializeTypeScriptSource(filename, source)
+	if err != nil {
+		return err
 	}
+	defer cleanup()
+
+	parsed, err := LoadTypeScriptSourceFile(path)
+	if err != nil {
+		return err
+	}
+	return ValidateTypeScriptRuntimeContract(parsed)
 }
