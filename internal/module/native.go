@@ -483,6 +483,7 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 			if err := c.expression(arg); err != nil {
 				return err
 			}
+		}
 		c.emit(NativeInstruction{Op: NativeCall, Count: len(e.Args)})
 	default:
 		return fmt.Errorf("%s: unsupported native expression %T", c.filename, expr)
