@@ -94,11 +94,20 @@ func (e *nativeEnv) assign(name string, value NativeValue) bool {
 	return false
 }
 
-func RunNative(program module.NativeProgram, stdout io.Writer) error {
+func RunNative(program module.NativeProgram, stdout io.Writer, programArgs ...string) (runErr error) {
+	if err := validateProgramArgs(programArgs); err != nil {
+		return err
+	}
+
 	r := nativeRuntime{
 		stdout:  stdout,
 		exports: make([]map[string]NativeValue, len(program.Modules)),
+		host:    newNativeHostRuntime(programArgs),
 	}
+	defer func() {
+		r.host.finish(runErr != nil)
+	}()
+
 	for i := range program.Modules {
 		m := &program.Modules[i]
 		env := newNativeEnv(nil)
@@ -128,7 +137,7 @@ func RunNative(program module.NativeProgram, stdout io.Writer) error {
 		}
 		r.exports[i] = values
 	}
-	return r.drainMicrotasks()
+	return r.runUntilIdle()
 }
 
 type nativeRuntime struct {
@@ -136,6 +145,7 @@ type nativeRuntime struct {
 	exports    []map[string]NativeValue
 	microtasks []func() error
 	promises   []*nativePromise
+	host       *nativeHostRuntime
 }
 
 type nativeHandler struct {
@@ -180,7 +190,7 @@ func (f *nativeFrame) resume() (NativeValue, error) {
 		case module.NativeLoadLocal:
 			value, ok := f.env.get(ins.Text)
 			if !ok {
-				value, ok = nativeGlobal(ins.Text)
+				value, ok = f.runtime.global(ins.Text)
 			}
 			if !ok {
 				return NativeValue{}, fmt.Errorf("%s: native runtime: %s is not defined", f.path, ins.Text)
@@ -571,6 +581,9 @@ func (f *nativeFrame) construct(callee NativeValue, args []NativeValue) (NativeV
 func (f *nativeFrame) callBuiltin(builtin *nativeBuiltin, args []NativeValue) (NativeValue, error) {
 	if builtin == nil {
 		return NativeValue{}, nativeTypeError("invalid builtin")
+	}
+	if value, handled, err := f.callHostBuiltin(builtin, args); handled {
+		return value, err
 	}
 	if value, handled, err := f.callPromiseBuiltin(builtin, args); handled {
 		return value, err
