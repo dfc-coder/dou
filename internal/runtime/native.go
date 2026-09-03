@@ -22,6 +22,7 @@ const (
 	NativeFunctionValue
 	NativeObjectValue
 	NativeArrayValue
+	NativeUint8ArrayValue
 	NativeErrorValue
 	NativePromiseValue
 	NativeBuiltinValue
@@ -35,6 +36,7 @@ type NativeValue struct {
 	Function *nativeFunction
 	Object   map[string]NativeValue
 	Array    *nativeArray
+	Bytes    *nativeBytes
 	Error    *nativeError
 	Promise  *nativePromise
 	Builtin  *nativeBuiltin
@@ -580,6 +582,8 @@ func (f *nativeFrame) construct(callee NativeValue, args []NativeValue) (NativeV
 			"__boxedType":  {Kind: NativeString, String: "Number"},
 			"__boxedValue": {Kind: NativeNumber, Number: value},
 		}}, nil
+	case "Uint8Array":
+		return constructNativeUint8Array(args)
 	default:
 		return NativeValue{}, nativeTypeError("%s is not constructible", name)
 	}
@@ -635,6 +639,9 @@ func (f *nativeFrame) callBuiltin(builtin *nativeBuiltin, args []NativeValue) (N
 }
 
 func (f *nativeFrame) loadProperty(value NativeValue, property string) (NativeValue, error) {
+	if result, handled, err := nativeBytesProperty(value, property); handled {
+		return result, err
+	}
 	if result, ok := nativePromiseProperty(value, property); ok {
 		return result, nil
 	}
@@ -698,6 +705,9 @@ func (f *nativeFrame) storeProperty(value NativeValue, property string, assigned
 }
 
 func (f *nativeFrame) loadIndex(value, index NativeValue) (NativeValue, error) {
+	if result, handled, err := nativeBytesLoadIndex(value, index); handled {
+		return result, err
+	}
 	switch value.Kind {
 	case NativeArrayValue:
 		i, err := nativeArrayIndex(index)
@@ -731,6 +741,9 @@ func (f *nativeFrame) loadIndex(value, index NativeValue) (NativeValue, error) {
 }
 
 func (f *nativeFrame) storeIndex(value, index, assigned NativeValue) error {
+	if handled, err := nativeBytesStoreIndex(value, index, assigned); handled {
+		return err
+	}
 	switch value.Kind {
 	case NativeArrayValue:
 		i, err := nativeArrayIndex(index)
@@ -773,7 +786,7 @@ func nativeGlobal(name string) (NativeValue, bool) {
 		return NativeValue{Kind: NativeUndefined}, true
 	case nativeAwaitBuiltinName:
 		return nativeBuiltinValue(nativeAwaitBuiltinName, NativeValue{}), true
-	case "Error", "TypeError", "RangeError", "String", "Number", "Array", "Promise":
+	case "Error", "TypeError", "RangeError", "String", "Number", "Array", "Promise", "Uint8Array":
 		return nativeBuiltinValue(name, NativeValue{}), true
 	case "console":
 		return NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
@@ -869,6 +882,8 @@ func nativeStrictEqual(left, right NativeValue) bool {
 		return fmt.Sprintf("%p", left.Object) == fmt.Sprintf("%p", right.Object)
 	case NativeArrayValue:
 		return left.Array == right.Array
+	case NativeUint8ArrayValue:
+		return left.Bytes == right.Bytes
 	case NativeErrorValue:
 		return left.Error == right.Error
 	case NativePromiseValue:
@@ -896,6 +911,8 @@ func nativeInstanceOf(value, constructor NativeValue) (bool, error) {
 		}
 		boxed, ok := value.Object["__boxedType"]
 		return ok && boxed.Kind == NativeString && boxed.String == name, nil
+	case "Uint8Array":
+		return value.Kind == NativeUint8ArrayValue && value.Bytes != nil, nil
 	default:
 		return false, nativeTypeError("unsupported instanceof constructor %s", name)
 	}
@@ -947,6 +964,8 @@ func nativeString(value NativeValue) string {
 			parts[i] = nativeString(item)
 		}
 		return strings.Join(parts, ",")
+	case NativeUint8ArrayValue:
+		return nativeBytesString(value)
 	case NativeErrorValue:
 		if value.Error == nil {
 			return "Error"
@@ -998,7 +1017,7 @@ func nativeTypeName(value NativeValue) string {
 		return "string"
 	case NativeFunctionValue, NativeBuiltinValue:
 		return "function"
-	case NativeArrayValue, NativeObjectValue, NativeErrorValue, NativePromiseValue:
+	case NativeArrayValue, NativeUint8ArrayValue, NativeObjectValue, NativeErrorValue, NativePromiseValue:
 		return "object"
 	default:
 		return "invalid"
