@@ -1,3 +1,42 @@
+type DouHttpHeaders = {
+  [name: string]: string | string[]
+}
+
+type DouHttpResponseHeaders = {
+  [name: string]: string[]
+}
+
+type DouHttpRequestOptions = {
+  method?: string
+  headers?: DouHttpHeaders
+  body?: string | Uint8Array
+}
+
+type DouHttpResponse = {
+  status: number
+  headers: DouHttpResponseHeaders
+  body: Uint8Array
+}
+
+type DouHttpServerRequest = {
+  method: string
+  url: string
+  host: string
+  headers: DouHttpResponseHeaders
+  body: Uint8Array
+}
+
+type DouHttpServerResponse = {
+  status?: number
+  headers?: DouHttpHeaders
+  body?: string | Uint8Array
+}
+
+type DouHttpServer = {
+  readonly address: string
+  close(): Promise<void>
+}
+
 declare var console: {
   log(...values: unknown[]): void
 }
@@ -13,5 +52,12 @@ declare var dou: {
     writeText(path: string, text: string): Promise<void>
     readFile(path: string): Promise<Uint8Array>
     writeFile(path: string, data: Uint8Array): Promise<void>
+  }
+  http: {
+    request(url: string, options?: DouHttpRequestOptions): Promise<DouHttpResponse>
+    serve(
+      address: string,
+      handler: (request: DouHttpServerRequest) => DouHttpServerResponse | Promise<DouHttpServerResponse>,
+    ): DouHttpServer
   }
 }
