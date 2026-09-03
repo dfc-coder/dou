@@ -151,6 +151,9 @@ func (r *nativeRuntime) global(name string) (NativeValue, bool) {
 			return NativeValue{Kind: NativeNumber, Number: math.Inf(1)}, true
 		}
 	}
+	if value, ok := nativeWebGlobal(name); ok {
+		return value, true
+	}
 	return nativeGlobal(name)
 }
 
@@ -185,6 +188,9 @@ func (r *nativeRuntime) runUntilIdle() error {
 func (f *nativeFrame) callHostBuiltin(builtin *nativeBuiltin, args []NativeValue) (NativeValue, bool, error) {
 	if builtin == nil {
 		return NativeValue{}, false, nil
+	}
+	if value, handled, err := callNativeWebBuiltin(builtin, args); handled {
+		return value, true, err
 	}
 	if value, handled, err := f.callHTTPHostBuiltin(builtin, args); handled {
 		return value, true, err
