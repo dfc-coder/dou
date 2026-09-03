@@ -11,7 +11,7 @@ import (
 type Value uint32
 
 const (
-	compactTagBits    = 4
+	compactTagBits     = 4
 	compactPayloadBits = 32 - compactTagBits
 	compactPayloadMask = Value((1 << compactPayloadBits) - 1)
 	compactTagShift    = compactPayloadBits
@@ -98,7 +98,6 @@ func compactHandleValue(tag compactTag, index int) (Value, error) {
 	if index < 0 || uint64(index)+1 > uint64(compactPayloadMask) {
 		return 0, fmt.Errorf("native runtime: compact %d handle overflow", tag)
 	}
-	// Zero is reserved as an invalid handle. The payload stores index+1.
 	return compactValue(tag, uint32(index+1)), nil
 }
 
@@ -178,39 +177,57 @@ func (heap *compactHeap) decode(value Value) (NativeValue, bool) {
 		return NativeValue{Kind: NativeNumber, Number: float64(number)}, ok
 	case compactTagNumber:
 		index, ok := compactHandleIndex(value, compactTagNumber, len(heap.numbers))
-		if !ok { return NativeValue{}, false }
+		if !ok {
+			return NativeValue{}, false
+		}
 		return NativeValue{Kind: NativeNumber, Number: heap.numbers[index]}, true
 	case compactTagString:
 		index, ok := compactHandleIndex(value, compactTagString, len(heap.strings))
-		if !ok { return NativeValue{}, false }
+		if !ok {
+			return NativeValue{}, false
+		}
 		return NativeValue{Kind: NativeString, String: heap.strings[index]}, true
 	case compactTagObject:
 		index, ok := compactHandleIndex(value, compactTagObject, len(heap.objects))
-		if !ok { return NativeValue{}, false }
+		if !ok {
+			return NativeValue{}, false
+		}
 		return NativeValue{Kind: NativeObjectValue, Object: heap.objects[index]}, true
 	case compactTagArray:
 		index, ok := compactHandleIndex(value, compactTagArray, len(heap.arrays))
-		if !ok { return NativeValue{}, false }
+		if !ok {
+			return NativeValue{}, false
+		}
 		return NativeValue{Kind: NativeArrayValue, Array: heap.arrays[index]}, true
 	case compactTagFunction:
 		index, ok := compactHandleIndex(value, compactTagFunction, len(heap.functions))
-		if !ok { return NativeValue{}, false }
+		if !ok {
+			return NativeValue{}, false
+		}
 		return NativeValue{Kind: NativeFunctionValue, Function: heap.functions[index]}, true
 	case compactTagPromise:
 		index, ok := compactHandleIndex(value, compactTagPromise, len(heap.promises))
-		if !ok { return NativeValue{}, false }
+		if !ok {
+			return NativeValue{}, false
+		}
 		return NativeValue{Kind: NativePromiseValue, Promise: heap.promises[index]}, true
 	case compactTagBytes:
 		index, ok := compactHandleIndex(value, compactTagBytes, len(heap.bytes))
-		if !ok { return NativeValue{}, false }
+		if !ok {
+			return NativeValue{}, false
+		}
 		return NativeValue{Kind: NativeUint8ArrayValue, Bytes: heap.bytes[index]}, true
 	case compactTagError:
 		index, ok := compactHandleIndex(value, compactTagError, len(heap.errors))
-		if !ok { return NativeValue{}, false }
+		if !ok {
+			return NativeValue{}, false
+		}
 		return NativeValue{Kind: NativeErrorValue, Error: heap.errors[index]}, true
 	case compactTagBuiltin:
 		index, ok := compactHandleIndex(value, compactTagBuiltin, len(heap.builtins))
-		if !ok { return NativeValue{}, false }
+		if !ok {
+			return NativeValue{}, false
+		}
 		return NativeValue{Kind: NativeBuiltinValue, Builtin: heap.builtins[index]}, true
 	default:
 		return NativeValue{}, false
