@@ -11,5 +11,7 @@ declare var dou: {
   fs: {
     readText(path: string): Promise<string>
     writeText(path: string, text: string): Promise<void>
+    readFile(path: string): Promise<Uint8Array>
+    writeFile(path: string, data: Uint8Array): Promise<void>
   }
 }
