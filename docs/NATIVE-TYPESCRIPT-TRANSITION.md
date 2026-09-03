@@ -9,14 +9,14 @@
 ```text
 N0  Canonical native-TypeScript invariant     DONE
 N1  Native synchronous execution proof        DONE
-N2  Native modules                            NEXT
-N3  Native runtime semantics                  PENDING
+N2  Native modules                            DONE
+N3  Native runtime semantics                  NEXT
 N4  Native async                              PENDING
 N5  Host parity / M0-M5 parity               PENDING
 N6  Remove JavaScript dependencies            PENDING
 ```
 
-N1 is a transition proof only. The CLI still uses the bootstrap path and this branch is intentionally **not merge-ready** until N5/N6 satisfy the merge gate.
+N2 is still a transition proof path. The CLI continues to use the bootstrap path and this branch is intentionally **not merge-ready** until N5/N6 satisfy the merge gate.
 
 ## Goal
 
@@ -163,7 +163,81 @@ Goja
 
 A second proof covers native string concatenation.
 
-The branch CI remains green with:
+### N2 — Native modules — DONE
+
+The native path now owns module syntax, graph construction, linking and dependency-first execution without using generated JavaScript or a JavaScript AST.
+
+Implemented behavior:
+
+```text
+explicit relative .ts imports
+named imports
+named import aliases
+side-effect imports
+named const exports
+named function exports
+named class exports with static methods required by M1
+graph validation before execution
+cycle rejection
+missing named-export rejection
+dependency-first initialization
+shared-module initialize-once behavior
+```
+
+Native module path:
+
+```text
+.ts files
+  ↓
+frontend.ParseNative
+  ↓
+TypeScript import/export declarations
+  ↓
+module.BuildNative
+  ├─ resolve explicit relative .ts dependencies
+  ├─ DFS complete graph
+  ├─ reject cycles
+  ├─ validate named links
+  └─ derive dependency-first order
+  ↓
+NativeProgram.Modules
+  ↓
+RunNative
+  ├─ bind imports from dependency export slots
+  ├─ execute each module once
+  └─ publish named exports
+```
+
+N2 also adds the minimal callable/function and class-static-method mechanics needed to preserve the already-accepted M1 examples. Broader language semantics remain N3.
+
+Verified native examples include:
+
+```ts
+import { value as answer } from "./value.ts"
+console.log(answer)
+```
+
+```ts
+import { add } from "./math.ts"
+console.log(add(20, 22))
+```
+
+```ts
+import { MathService } from "./math.ts"
+console.log(MathService.add(12, 23))
+```
+
+The native module tests do not invoke:
+
+```text
+frontend.Transform
+esbuild
+tdewolff JavaScript AST
+Goja
+JavaScript wrappers
+```
+
+CI remains green with:
 
 ```text
 gofmt
@@ -173,29 +247,7 @@ CGO_ENABLED=0 go build ./cmd/dou
 existing bootstrap smoke tests
 ```
 
-The proof coexists with the bootstrap path only on this transition branch. No engine interface, selector or public flag exists.
-
-### N2 — Native modules — NEXT
-
-Regain M1 behavior:
-
-```text
-explicit relative .ts imports
-named imports + aliases
-side-effect imports
-named const/function/class exports
-complete graph validation
-cycle rejection
-missing export rejection
-dependency-first initialization
-initialize once
-```
-
-Reuse the current graph policy and replace JS-AST/wrapper mechanics.
-
-N2 must extend the existing native parser rather than adding a second parser.
-
-### N3 — Native runtime semantics
+### N3 — Native runtime semantics — NEXT
 
 Implement only the language behavior needed by accepted M0-M5 tests, including as required:
 
@@ -212,7 +264,7 @@ Error / TypeError / RangeError behavior required by current APIs
 template strings and operators required by current tests
 ```
 
-Do not implement full ECMAScript or full TypeScript merely because adjacent syntax exists.
+N2 already contains the minimal function/class mechanics required for native module execution. N3 completes the remaining accepted runtime semantics rather than broadening into full ECMAScript.
 
 ### N4 — Native async
 
@@ -304,7 +356,7 @@ Temporary `Native*` names are allowed on the transition branch to keep the boots
 
 ## Merge gate
 
-`feat/native-typescript-core` must not merge to `main` merely because the N1 proof works.
+`feat/native-typescript-core` must not merge to `main` merely because the N1/N2 proof works.
 
 Merge requires:
 
@@ -316,9 +368,9 @@ Merge requires:
 [ ] JavaScript AST path deleted
 [ ] Goja runtime path deleted
 [ ] Goja/esbuild/tdewolff direct dependencies deleted
-[x] Pure Go build remains green during transition
-[x] race tests remain green during transition
-[x] README/THESIS/Design Law match target architecture
+[ ] Pure Go build remains green
+[ ] race tests remain green
+[ ] README/THESIS/Design Law match implementation
 ```
 
 ## Deliberately deferred
