@@ -83,7 +83,7 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 		if body != nil {
 			bodyReader = bytes.NewReader(body)
 		}
-		req, requestErr := http.NewRequest(method, url, bodyReader)
+		req, requestErr := http.NewRequestWithContext(state.ctx, method, url, bodyReader)
 		if requestErr == nil {
 			req.Header = headers.Clone()
 		}
