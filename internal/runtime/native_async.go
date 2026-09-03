@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	nativeAsyncMarkerName = "__dou_async_function__"
+	nativeAsyncMarkerName  = "__dou_async_function__"
 	nativeAwaitBuiltinName = "__dou_await__"
 )
 
