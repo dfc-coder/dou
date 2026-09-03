@@ -257,210 +257,73 @@ complete validation before execution
 
 The graph algorithm, path identity and validation policy are Dou behavior, not JavaScript-engine behavior.
 
-The implementation must evolve from:
+## 10. Native transition state
+
+The bootstrap correction is bounded and explicit:
 
 ```text
-TypeScript → JavaScript AST → JavaScript wrapper
+N0  canonical native-TypeScript invariant     DONE
+N1  native synchronous execution              DONE
+N2  native modules                            DONE
+N3  native runtime semantics                  DONE
+N4  native async                              NEXT
+N5  native host parity / M0-M5 parity         PENDING
+N6  remove JavaScript dependencies            PENDING
 ```
 
-to:
+N3 establishes Dou-owned synchronous runtime semantics for the accepted transition contract: primitive/operator behavior, arrays and ordinary objects, property/index access and mutation, functions, lexical closures, arrow functions, template strings, class static methods, and synchronous `Error` / `TypeError` / `RangeError` throw/catch behavior.
+
+N4 is the next architectural checkpoint because async continuations are the remaining language-runtime capability still delegated to Goja in accepted M0-M5 behavior.
+
+## 11. Capability roadmap
+
+The capability roadmap resumes only after native M0-M5 parity and JavaScript-dependency removal.
 
 ```text
-TypeScript → Dou syntax/program model → executable Dou module
-```
-
-without introducing a second module architecture.
-
-## 10. Process authority
-
-A Dou program is an ordinary user program with the authority of the operating-system process that runs it, like a Go program.
-
-```text
-OS user / container / service account
-              ↓
-         Dou process
-              ↓
-      TypeScript program
-```
-
-Dou does not insert a sandbox, permission layer, capability grant system, or reduced-authority boundary between the process and the TypeScript program.
-
-When Dou exposes a host API, that API may use the authority already possessed by the process.
-
-Dou does not claim to safely execute untrusted TypeScript with reduced authority. External isolation is required for that use case.
-
-## 11. Bootstrap implementation and correction
-
-M0-M5 were implemented with this bootstrap path:
-
-```text
-TypeScript
-   ↓
-esbuild
-   ↓
-JavaScript
-   ↓
-JavaScript AST / private wrappers
-   ↓
-Goja
-   ↓
-Dou host runtime
-```
-
-That implementation proved valuable product behavior:
-
-```text
-dou run
-module graph
-async host work
-text filesystem I/O
-TypeScript public API
-program arguments
-environment lookup
-run lifecycle
-process authority
-```
-
-It also embedded a JavaScript execution core that conflicts with the clarified native-TypeScript invariant.
-
-The correction is therefore a **core replacement**, not a product restart.
-
-The following remain valid concepts:
-
-```text
-CLI orchestration
-module resolution and graph policy
-complete validation before execution
-host APIs
-host concurrency
-run lifecycle
-process authority
-TypeScript declarations
-end-to-end behavior tests
-```
-
-The following are bootstrap-only and must disappear from the canonical path:
-
-```text
-frontend.Transform TypeScript → JavaScript
-tdewolff JavaScript AST as program analysis input
-JavaScript module wrappers
-module.Module.Code containing JavaScript
-goја compile / execution
-Goja values / objects / promises
-Goja-specific exception and promise tracking
-```
-
-Historical M0-M5 documents remain historical records. Where they conflict with this Thesis, this Thesis takes precedence.
-
-## 12. Native-core transition gate
-
-Product capability development pauses after the M5 bootstrap capability until the native core regains M0-M5 behavioral parity.
-
-The transition is implemented on one branch and does not become a multiple-engine product.
-
-Internal transition stages are:
-
-```text
-N0  Correct the canonical invariant
-N1  Native synchronous execution proof
-N2  Native module execution
-N3  Native runtime values/functions/errors
-N4  Native async / Promise / await semantics
-N5  Reconnect host surface and regain M0-M5 parity
-N6  Remove JavaScript execution dependencies
-```
-
-These `N` stages are migration checkpoints, not public product milestones.
-
-The transition is complete only when:
-
-```text
-all accepted M0-M5 behavior is green
-no generated JavaScript is required
-no JavaScript AST is required for execution
-no JavaScript engine is required
-Goja is absent from direct dependencies
-esbuild is absent from direct dependencies
-tdewolff JavaScript parser is absent from direct dependencies
-CGO_ENABLED=0 go build ./cmd/dou succeeds
-```
-
-## 13. Canonical roadmap after native parity
-
-Once the native-core transition is complete, the Initial Runtime roadmap resumes:
-
-```text
-M6   Binary data through local I/O
- ↓
-M7   Outbound HTTP/HTTPS
- ↓
-M8   Inbound HTTP and long-lived runtime
- ↓
-M9   Runtime hardening
- ↓
-M10  Initial Public Runtime
+M0-M5  accepted bootstrap product behavior    DONE
+N0-N3  native synchronous correction          DONE
+N4     native async                            NEXT
+N5     host parity
+N6     remove JavaScript dependencies
+M6     binary data through local I/O
+M7     outbound HTTP/HTTPS
+M8     inbound HTTP and long-lived runtime
+M9     runtime hardening
+M10    Initial Public Runtime
  ↓
 Dou v0.1.0
 ```
 
-The existing product objective remains:
+The N-series is not a second product roadmap. It is a bounded architectural correction required before the capability roadmap continues.
 
-> **Dou Initial Runtime: a self-contained TypeScript executable capable of running composed local programs, interacting with the host, consuming external services and maintaining an HTTP service while preserving one execution model, a small native API and the normal authority of the launching process.**
+## 12. Deliberately not architecture
 
-## 14. What Dou is not
-
-Dou is not, by default:
-
-- a Node.js clone;
-- a Bun clone;
-- a Deno clone;
-- Bento v2;
-- a JavaScript runtime;
-- a JavaScript-engine wrapper;
-- an engine-selection framework;
-- a Node compatibility layer;
-- a package manager;
-- a bundler;
-- a sandbox;
-- a permission runtime;
-- a new TypeScript dialect created accidentally through optimization;
-- a JIT project before interpreter correctness and measurements justify one.
-
-Compatibility may become a feature when a concrete requirement exists.
-
-> **Compatibility is a feature. It is not the architecture.**
-
-## 15. Canonical documentation hierarchy
+The following are not introduced without a demonstrated requirement:
 
 ```text
-DESIGN-LAW.md
-      │
-      ▼
-THESIS.md
-      │
-      ▼
-milestones/Mx/BDD.md
-      │
-      ▼
-milestones/Mx/SDD.md
-      │
-      ▼
-code + tests
+JavaScript engine
+engine abstraction
+backend registry
+runtime selector
+Node compatibility
+package manager
+worker framework
+scheduler framework
+provider framework
+JIT
+AOT
+LLVM
+Cranelift
+custom garbage collector
+Rust runtime rewrite
+full TypeScript semantic checker
 ```
 
-Rules:
+Mechanisms from other runtimes and engines may be studied, but they do not define Dou's architecture.
 
-1. `DESIGN-LAW.md` governs how Dou is designed.
-2. `THESIS.md` governs what runtime Dou is building.
-3. BDDs define accepted observable behavior.
-4. SDDs derive the smallest complete implementation.
-5. Code implements those documents; it does not silently redefine them.
-6. Higher-level canonical documents override accidental lower-level implementation decisions.
+## 13. North star
 
-## 16. North star
-
-The eventual experience remains deliberately small:
+Dou should eventually feel like a small, direct TypeScript runtime rather than a JavaScript environment wrapped in another product model.
 
 ```bash
 dou run main.ts
@@ -469,14 +332,6 @@ dou build main.ts
 dou fmt
 ```
 
-The architectural north star is literal:
+The architectural summary is literal:
 
-```text
-TypeScript
-   ↓
-Dou
-   ↓
-Go
-```
-
-**One runtime. One way.**
+> **TypeScript, with Go underneath. One runtime. One way.**
