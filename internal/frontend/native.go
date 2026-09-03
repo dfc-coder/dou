@@ -534,12 +534,18 @@ func (p *parser) parseStatements(until tokenKind) ([]Statement, error) {
 }
 
 func (p *parser) parseStatement() (Statement, error) {
+	if isContextualKeyword(p.current, "async") {
+		return p.parseAsyncFunction(false)
+	}
 	switch p.current.kind {
 	case tokenImport:
 		return p.parseImport()
 	case tokenExport:
 		if err := p.advance(); err != nil {
 			return nil, err
+		}
+		if isContextualKeyword(p.current, "async") {
+			return p.parseAsyncFunction(true)
 		}
 		return p.parseDeclaration(true)
 	case tokenConst, tokenLet, tokenFunction, tokenClass:
@@ -1065,6 +1071,16 @@ func (p *parser) parseMultiplicative() (Expression, error) {
 }
 
 func (p *parser) parseUnary() (Expression, error) {
+	if isContextualKeyword(p.current, "await") {
+		if err := p.advance(); err != nil {
+			return nil, err
+		}
+		value, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		return nativeAwaitExpression(value), nil
+	}
 	switch p.current.kind {
 	case tokenTypeof, tokenBang, tokenMinus:
 		op := p.current.text
@@ -1124,7 +1140,7 @@ func (p *parser) parsePostfix() (Expression, error) {
 			if err := p.advance(); err != nil {
 				return nil, err
 			}
-			if p.current.kind != tokenIdentifier {
+			if p.current.kind != tokenIdentifier && p.current.kind != tokenCatch {
 				return nil, p.errorf("expected property name after '.'")
 			}
 			expr = MemberExpr{Object: expr, Property: p.current.text}
