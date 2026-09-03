@@ -42,6 +42,35 @@ func BenchmarkB2ShapePropertyLoad(b *testing.B) {
 	}
 }
 
+func BenchmarkB2ShapeDirectSlotLoad(b *testing.B) {
+	object := newNativeObjectOrdered(
+		[]string{"id", "name", "active"},
+		[]NativeValue{
+			{Kind: NativeNumber, Number: 1},
+			{Kind: NativeString, String: "Ada"},
+			{Kind: NativeBoolean, Boolean: true},
+		},
+	)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, _ = object.getSlot(1)
+	}
+}
+
+func BenchmarkB2CompactObjectStableWrite(b *testing.B) {
+	object := newNativeObjectOrdered(
+		[]string{"name"},
+		[]NativeValue{{Kind: NativeString, String: "Ada"}},
+	)
+	value := NativeValue{Kind: NativeString, String: "Grace"}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		object.set("name", value)
+	}
+}
+
 func BenchmarkB2CompactSmallInt(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
