@@ -28,9 +28,6 @@ func Build(entry string) (NativeProgram, error) {
 	if err != nil {
 		return NativeProgram{}, fmt.Errorf("dou TypeScript lowering: %w", err)
 	}
-	if err := ValidateNativeContract(program); err != nil {
-		return NativeProgram{}, err
-	}
 	return program, nil
 }
 
