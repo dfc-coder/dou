@@ -42,8 +42,20 @@ jobs:
             echo "forbidden JavaScript execution dependency imported by Go source"
             exit 1
           fi
+      - name: Official TypeScript frontend guard
+        run: |
+          if grep -R -nE --include='*.go' 'type (lexer|parser) struct|newLexer\(|newParser\(' internal/frontend; then
+            echo "hand-written TypeScript lexer/parser returned to internal/frontend"
+            exit 1
+          fi
+          if test -e internal/frontend/native_async.go; then
+            echo "bootstrap async parser helper returned"
+            exit 1
+          fi
       - name: Test
         run: go test ./...
+      - name: TypeScript compatibility baseline
+        run: go test ./internal/compatibility -run TestTypeScriptCompatibilityBaseline -v
       - name: Race detector
         run: go test -race ./...
       - name: Pure Go build
