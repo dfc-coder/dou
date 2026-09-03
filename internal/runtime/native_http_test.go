@@ -2,11 +2,12 @@ package runtime
 
 import (
 	"bytes"
-	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/dfc-coder/dou/internal/module"
 )
@@ -19,9 +20,12 @@ func TestNativeHTTPRequestRoundTripAndSnapshotsBody(t *testing.T) {
 		if got := r.Header.Get("XDou"); got != "m7" {
 			t.Errorf("XDou = %q, want m7", got)
 		}
-		data := make([]byte, r.ContentLength)
-		if _, err := r.Body.Read(data); err != nil {
-			t.Errorf("Read() error = %v", err)
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("ReadAll() error = %v", err)
+		}
+		if !bytes.Equal(data, []byte{1, 2, 255}) {
+			t.Errorf("body = %v, want [1 2 255]", data)
 		}
 		w.Header().Set("X-Reply", "ok")
 		w.WriteHeader(http.StatusCreated)
@@ -52,6 +56,27 @@ main()
 	}
 	if got := stdout.String(); got != "201\nok\n1 2 255\n" {
 		t.Fatalf("stdout = %q", got)
+	}
+}
+
+func TestNativeHTTPRequestIsCancelledByFatalRuntimeFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	program := compileNativeHTTPTest(t, `
+dou.http.request(`+strconv.Quote(server.URL)+`)
+throw new Error("boom")
+`)
+
+	started := time.Now()
+	err := RunNative(program, io.Discard)
+	if err == nil || err.Error() != "main.ts: Error: boom" {
+		t.Fatalf("RunNative() error = %v, want boom", err)
+	}
+	if elapsed := time.Since(started); elapsed >= time.Second {
+		t.Fatalf("fatal native run took %v, want network cancellation", elapsed)
 	}
 }
 
@@ -141,7 +166,7 @@ func compileNativeHTTPTest(t *testing.T, source string) module.NativeProgram {
 		t.Fatalf("CompileNative() error = %v\nsource:\n%s", err, source)
 	}
 	if len(program.Modules) == 0 {
-		t.Fatal(fmt.Errorf("CompileNative() returned no modules"))
+		t.Fatal("CompileNative() returned no modules")
 	}
 	return program
 }
