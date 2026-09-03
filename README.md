@@ -272,7 +272,7 @@ go test -race ./...
 CGO_ENABLED=0 go build ./cmd/dou
 ```
 
-CI also rejects Goja/esbuild/tdewolff JavaScript-execution dependencies and runs self-contained module, async, filesystem, and invocation-context smoke tests against the compiled `dou` binary.
+CI rejects Goja/esbuild/tdewolff JavaScript-execution dependencies and runs self-contained module, async, filesystem, and invocation-context smoke tests against the compiled `dou` binary.
 
 ## Design documents
 
