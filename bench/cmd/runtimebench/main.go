@@ -386,7 +386,7 @@ func workloadFor(name, upstreamURL string) workload {
 	case "json":
 		return workload{
 			name: name, method: http.MethodPost, path: "/echo",
-			body: []byte(`{"name":"Ada","count":41,"active":true,"tags":["runtime","http"]}`),
+			body:    []byte(`{"name":"Ada","count":41,"active":true,"tags":["runtime","http"]}`),
 			headers: map[string]string{"Content-Type": "application/json"},
 			validate: func(status int, body []byte) error {
 				if status != http.StatusOK {
@@ -535,7 +535,7 @@ func summarize(runtimeName, workloadName string, concurrency int, startup time.D
 	return result{
 		Runtime: runtimeName, Workload: workloadName, Concurrency: concurrency,
 		StartupMS: ms(startup), Requests: measured.requests, Successes: measured.successes, Errors: measured.errors,
-		RPS: float64(measured.successes) / measured.elapsed.Seconds(),
+		RPS:   float64(measured.successes) / measured.elapsed.Seconds(),
 		P50MS: percentileMS(measured.latencies, 0.50), P95MS: percentileMS(measured.latencies, 0.95),
 		P99MS: percentileMS(measured.latencies, 0.99), P999MS: percentileMS(measured.latencies, 0.999),
 		MaxMS: percentileMS(measured.latencies, 1), RSSIdleKB: idleRSS, RSSAfterKB: rssAfter, PeakRSSKB: peakRSS,
