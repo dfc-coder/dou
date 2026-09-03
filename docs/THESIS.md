@@ -215,6 +215,8 @@ Go worker goroutine
          Dou execution owner
 ```
 
+Workers may carry pure Go data, but they do not mutate runtime-owned TypeScript state directly. Where mutable runtime data must cross into concurrent host work, Dou creates an explicit ownership-safe snapshot.
+
 ## 10. Async and top-level await
 
 Dou owns the async behavior exposed by TypeScript, including:
@@ -246,12 +248,18 @@ dou
 ├── sleep(milliseconds: number): Promise<void>
 └── fs
     ├── readText(path: string): Promise<string>
-    └── writeText(path: string, text: string): Promise<void>
+    ├── writeText(path: string, text: string): Promise<void>
+    ├── readFile(path: string): Promise<Uint8Array>
+    └── writeFile(path: string, data: Uint8Array): Promise<void>
 ```
 
 The canonical declaration remains `types/dou.d.ts`.
 
 Host implementations use direct Go mechanisms such as `time.Timer`, `os.LookupEnv`, `os.ReadFile` and `os.WriteFile`.
+
+M6 keeps text and binary paths separate. Text APIs retain their UTF-8 contract; binary APIs preserve arbitrary bytes. `readFile` transfers the `[]byte` returned by `os.ReadFile` into runtime-owned `Uint8Array` storage. `writeFile` takes an invocation-time byte snapshot before starting concurrent host work so a Go worker never races with mutation of runtime-owned TypeScript state.
+
+The TypeScript-visible byte container is standard `Uint8Array`, not a Dou-specific byte language type. The M6 implementation covers the behavior required for binary local I/O; broader TypedArray/ArrayBuffer semantics remain compatibility work under the full TypeScript target.
 
 ## 12. Module semantics
 
@@ -288,7 +296,7 @@ dynamic import
 
 This baseline is not the end of compatibility work; it is the permanent mechanism that makes compatibility measurable.
 
-## 14. Native correction
+## 14. Native correction and practical core
 
 The JavaScript-removal correction remains complete:
 
@@ -306,15 +314,20 @@ N6 removed the TypeScript→JavaScript transform, JavaScript AST/module-wrapper 
 
 TS1-TS4 then made Microsoft TypeScript the sole frontend authority and removed the bootstrap parser.
 
+P0 added the small reusable control-flow core required for ordinary programs, including truthiness, relational comparisons, conditional jumps, `if`/`else`, `while`, classic `for`, `break`/`continue`, short-circuit logical operators and conditional expressions. P0 is an implementation increment toward complete TypeScript compatibility, not a language subset definition.
+
+M6 adds binary local I/O with standard `Uint8Array` values and direct Go `[]byte` ownership semantics.
+
 ## 15. Capability roadmap
 
-The corrected foundation is now stable enough for capability work:
+The corrected foundation is stable enough for capability work:
 
 ```text
 N0-N6   native runtime correction             DONE
 TS1-TS4 official frontend stabilization       DONE
-M6      binary data through local I/O         NEXT
-M7      outbound HTTP/HTTPS
+P0      Practical TypeScript Core             DONE
+M6      binary data through local I/O         DONE
+M7      outbound HTTP/HTTPS                   NEXT
 M8      inbound HTTP and long-lived runtime
 M9      runtime hardening
 M10     Initial Public Runtime
