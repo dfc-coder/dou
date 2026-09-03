@@ -1,7 +1,7 @@
 # Dou Thesis
 
 **Status:** Canonical  
-**Authority:** Defines what Dou is, what it is not, and how it evolves  
+**Authority:** Defines what Dou is, what it is not, and where it is going  
 **Governed by:** [`DESIGN-LAW.md`](DESIGN-LAW.md)  
 **Principle:** One runtime. One way.
 
@@ -9,94 +9,124 @@
 
 ## 1. Thesis
 
-Dou is a **TypeScript-first** runtime written in Go, with **Goja as its only JavaScript engine**, designed from the beginning around Go's philosophy: simplicity, explicitness, composition, visible ownership, small APIs, and one obvious native path.
+Dou is a **TypeScript-native runtime written in Go**.
+
+TypeScript is Dou's executable language. It is not a source format that Dou canonically translates to JavaScript for execution.
 
 The founding question is:
 
 > What would a TypeScript runtime look like if it were designed with Go's philosophy from the beginning?
 
-Dou is not trying to reimplement Node, Deno, Bun, or Bento. It may study their mechanisms, but every decision must be justified again from Dou's needs and the Design Law.
+The canonical execution model is:
+
+```text
+TypeScript source
+      ↓
+Dou native frontend
+      ↓
+Dou executable program
+      ↓
+Dou runtime
+      ↓
+Go / operating system
+```
+
+The canonical execution model does **not** contain:
+
+```text
+JavaScript output
+JavaScript as an intermediate execution representation
+JavaScript AST as the runtime program model
+Goja
+V8
+QuickJS
+Node.js
+another JavaScript engine or runtime
+```
+
+Dou may study those systems and may temporarily use implementation dependencies while bootstrapping a capability, but a temporary dependency must not become Dou's architecture.
 
 > **Study mechanisms, not decisions.**
 
-## 2. Canonical documentation hierarchy
+## 2. What TypeScript-native means
 
-Dou has one documentation hierarchy:
+For Dou, TypeScript-native means:
 
-```text
-DESIGN-LAW.md
-      │
-      │ how we design
-      ▼
-THESIS.md
-      │
-      │ what we build and where it is going
-      ▼
-milestones/Mx/BDD.md
-      │
-      │ behavior and acceptance criteria
-      ▼
-milestones/Mx/SDD.md
-      │
-      │ approved technical design
-      ▼
-code + tests
+- `.ts` is the program format;
+- Dou reads and understands TypeScript directly;
+- Dou owns its TypeScript program contract;
+- Dou creates its own executable representation;
+- Dou executes that representation itself;
+- no generated JavaScript is required for execution;
+- no JavaScript engine is required for execution;
+- no Node.js, npm, `tsc`, or external JavaScript toolchain is required to run a Dou program;
+- the runtime ships as a self-contained Go executable.
+
+TypeScript syntax and observable behavior remain the user contract.
+
+Dou must not silently create a new language by treating TypeScript annotations as stronger runtime guarantees than the accepted Dou contract provides. In particular, until a milestone explicitly introduces semantic type checking or runtime type guarantees, annotations may inform parsing and analysis but do not by themselves change observable program behavior.
+
+Example:
+
+```ts
+const age: number = "hello"
 ```
 
-Rules:
+If the accepted Dou contract for a milestone does not promise semantic type checking, the native runtime must not reject that program merely because a JavaScript engine previously erased the annotation. Changing that behavior requires an explicit product decision, not an optimization.
 
-1. `DESIGN-LAW.md` governs **how** design decisions are made.
-2. `THESIS.md` governs **what** product/runtime we are building and the canonical roadmap.
-3. Every milestone lives in its own directory and owns its BDD and SDD.
-4. The BDD derives observable behavior from the milestone objective.
-5. The SDD derives the simplest complete technical solution after behavior is clear.
-6. Code implements those documents; it does not silently redefine the architecture.
-7. If a lower-level document conflicts with a higher-level one, the conflict must be resolved explicitly before work continues.
+## 3. Go underneath
 
-A milestone is not ready for implementation until its BDD and SDD have been reviewed and accepted.
+Go is both Dou's implementation language and a design constraint.
 
-## 3. Dou identity
+Dou favors:
 
-### 3.1 TypeScript is the programming model
-
-The user programs in TypeScript.
-
-JavaScript may be emitted internally because Goja executes ECMAScript, but that emitted form is an implementation detail. It is not Dou's conceptual programming model, a public contract, or a separate architectural layer.
-
-```text
-                 Dou
-┌─────────────────────────────────┐
-│ TypeScript source               │
-│       ↓                         │
-│ Dou frontend                    │
-│       ↓                         │
-│     Goja  ↔  Dou host runtime   │
-└─────────────────────────────────┘
-```
-
-The frontend defines and prepares the TypeScript program. Goja executes ECMAScript. The Dou host runtime owns the environment around that execution.
-
-### 3.2 Go is both implementation and design constraint
-
-Go is not only the language Dou is written in. It constrains how Dou is designed:
-
-- composition before hierarchies;
-- explicit dependencies;
+- the simplest complete solution;
+- standard Go primitives before frameworks;
+- explicit ownership;
+- ordinary values and slices before speculative abstractions;
+- goroutines for real concurrent host work;
 - errors for expected failures;
-- `panic` only for broken invariants or internal bugs;
-- concurrency with understandable ownership;
-- standard library before frameworks when sufficient;
+- `panic` only for broken internal invariants;
 - interfaces only after real interchangeable behavior exists;
-- few layers and few jumps of indirection;
-- one obvious path for every native capability.
+- small packages with recognizable responsibilities;
+- one obvious native path.
 
-The concrete application of these principles is governed by `DESIGN-LAW.md`.
+The native runtime should remain understandable to a Go developer without first learning a private framework.
 
-### 3.3 Goja is the only engine
+## 4. Canonical architecture
 
-Dou uses Goja directly.
+The target architecture is deliberately small:
 
-There is no speculative engine architecture such as:
+```text
+cmd/dou
+   │
+   ▼
+module.Build
+   │
+   ├── read reachable .ts files
+   ├── parse TypeScript
+   ├── validate Dou program rules
+   ├── resolve explicit dependencies
+   ├── build the complete graph
+   └── produce executable Dou modules
+   │
+   ▼
+runtime.Run
+   │
+   ├── execute Dou values / frames / instructions
+   ├── own async continuations
+   ├── own run lifecycle
+   └── call native host capabilities
+   │
+   ▼
+Go standard library / OS
+```
+
+The implementation may evolve, but these responsibilities must remain explicit.
+
+Dou does not introduce an engine framework. There is one runtime implementation.
+
+Rejected by default:
 
 ```text
 Engine
@@ -104,29 +134,144 @@ EngineFactory
 EngineRegistry
 BackendSelector
 GojaAdapter
+NativeEngineAdapter
+multiple selectable execution backends
 ```
 
-Until a real need proves otherwise:
+A bootstrap implementation and its replacement may coexist temporarily on a transition branch, but coexistence is migration state, not product architecture.
+
+## 5. Frontend and executable representation
+
+The native frontend owns TypeScript syntax required by the accepted Dou contract.
+
+The frontend does not need to implement all TypeScript syntax before Dou can make progress. It grows from concrete accepted behavior.
+
+The executable representation exists because the runtime needs a stable form it can execute and suspend/resume. It is a Dou implementation detail, not JavaScript.
+
+The first representation should remain small and concrete. More compiler layers are introduced only when current behavior requires them.
+
+Dou does not create speculative packages for:
 
 ```text
-Dou frontend → Goja ↔ Dou host runtime
+optimizer
+JIT
+AOT backend
+LLVM backend
+Cranelift backend
+codegen registry
+compiler pipeline framework
 ```
 
-### 3.4 One owner per runtime
+A JIT or native code generator requires measured evidence after the native interpreter/runtime is correct.
 
-A `goja.Runtime` instance is not goroutine-safe.
+## 6. Runtime ownership and concurrency
 
-Dou turns that constraint into an architectural rule:
+The old bootstrap implementation required a single Goja owner because `goja.Runtime` is not goroutine-safe. That engine-specific reason is not canonical.
+
+The useful, engine-independent rule is:
+
+> **Program execution has explicit ownership; host work may run concurrently in Go and must return results through the runtime boundary.**
+
+Conceptually:
 
 ```text
-Go may be concurrent.
-One Goja instance may not.
-All access to Goja returns to a single owner.
+Dou execution owner
+       │
+       ├── execute program state
+       ├── settle native async values
+       └── run continuations
+
+Go worker goroutine
+       │
+       ├── filesystem / timer / network work
+       └── post pure-Go result
+                │
+                ▼
+         Dou execution owner
 ```
 
-Concurrent Go work may happen outside the owner, but any result that touches JavaScript must return through the runtime boundary.
+The existing `Post`, `Ref`, `Unref`, run-state publication gate, worker lifecycle and cancellation mechanisms are retained only where they solve this engine-independent problem.
 
-### 3.5 Process authority model
+## 7. Async semantics
+
+Dou owns the async behavior exposed by its TypeScript contract.
+
+That includes, as required by accepted behavior:
+
+- `Promise` state;
+- `then` / `catch` continuation scheduling;
+- `Promise.all` behavior used by Dou programs;
+- `async` functions;
+- `await` suspension and resume;
+- continuation ordering;
+- unhandled rejection behavior;
+- propagation of runtime failures.
+
+These semantics may no longer be delegated to a JavaScript engine in the canonical runtime.
+
+The implementation must remain no larger than the accepted Dou contract requires.
+
+## 8. Native host surface
+
+The M0-M5 bootstrap work established a useful public surface that remains part of the migration contract:
+
+```text
+console.log(...values)
+
+dou
+├── args: string[]
+├── env
+│   └── get(name: string): string | undefined
+├── sleep(milliseconds: number): Promise<void>
+└── fs
+    ├── readText(path: string): Promise<string>
+    └── writeText(path: string, text: string): Promise<void>
+```
+
+The canonical declaration remains `types/dou.d.ts`.
+
+Host implementations should continue to use direct Go mechanisms where they already solve the problem:
+
+```text
+sleep              → time.Timer
+environment lookup → os.LookupEnv
+text read           → os.ReadFile + UTF-8 validation
+text write          → os.WriteFile
+```
+
+Only the JavaScript-engine boundary around those operations is replaced.
+
+## 9. Native module model
+
+Dou keeps its existing product decisions unless explicitly changed:
+
+```text
+explicit relative .ts imports
+static complete graph
+named runtime exports
+acyclic dependencies
+dependency-first initialization
+one initialization per resolved module
+complete validation before execution
+```
+
+The graph algorithm, path identity and validation policy are Dou behavior, not JavaScript-engine behavior.
+
+The implementation must evolve from:
+
+```text
+TypeScript → JavaScript AST → JavaScript wrapper
+```
+
+to:
+
+```text
+TypeScript → Dou syntax/program model → executable Dou module
+```
+
+without introducing a second module architecture.
+
+## 10. Process authority
 
 A Dou program is an ordinary user program with the authority of the operating-system process that runs it, like a Go program.
 
@@ -140,117 +285,112 @@ OS user / container / service account
 
 Dou does not insert a sandbox, permission layer, capability grant system, or reduced-authority boundary between the process and the TypeScript program.
 
-When Dou exposes a host API, that API may use the authority already possessed by the Dou process. The operating system remains the authority boundary.
+When Dou exposes a host API, that API may use the authority already possessed by the process.
 
-Therefore, subject to the native APIs that exist at a given milestone:
+Dou does not claim to safely execute untrusted TypeScript with reduced authority. External isolation is required for that use case.
 
-- a program may read an environment variable present in the Dou process environment;
-- filesystem access is governed by the process's filesystem permissions;
-- network access is governed by the process and operating-system/network environment;
-- listener authority is governed by the process and operating system.
+## 11. Bootstrap implementation and correction
 
-The absence of a Dou API can make a capability unavailable, but it is not a security boundary.
-
-Dou does **not** claim to safely execute untrusted TypeScript code with reduced authority. Running untrusted code requires external isolation such as an appropriate OS user, container, VM, sandbox, or other execution boundary outside the Initial Runtime.
-
-## 4. TypeScript frontend
-
-### Today
+M0-M5 were implemented with this bootstrap path:
 
 ```text
 TypeScript
-    ↓
-Dou frontend
-    └─ esbuild Transform Go API
-       + Dou module processing
-    ↓
-Goja  ↔  Dou host runtime
+   ↓
+esbuild
+   ↓
+JavaScript
+   ↓
+JavaScript AST / private wrappers
+   ↓
+Goja
+   ↓
+Dou host runtime
 ```
 
-JavaScript exists in memory because Goja executes ECMAScript, but it is not a public Dou model.
-
-### Target direction
-
-The target is to use the official TypeScript frontend written in Go once it exposes a stable, public, embeddable API suitable for Dou:
+That implementation proved valuable product behavior:
 
 ```text
-TypeScript
-    ↓
-Dou frontend
-    └─ official TypeScript frontend in Go
-       parse + understand/check + emit
-       + Dou program semantics
-    ↓
-Goja  ↔  Dou host runtime
+dou run
+module graph
+async host work
+text filesystem I/O
+TypeScript public API
+program arguments
+environment lookup
+run lifecycle
+process authority
 ```
 
-The frontend implementation may change; the architectural roles do not.
+It also embedded a JavaScript execution core that conflicts with the clarified native-TypeScript invariant.
 
-Dou must not copy, fork, or internalize the TypeScript compiler merely to accelerate that transition, and the temporary esbuild dependency must not become Dou's conceptual architecture.
+The correction is therefore a **core replacement**, not a product restart.
 
-## 5. What Dou is not
-
-Dou is not, by default:
-
-- a Node.js clone;
-- a Bun clone;
-- a Deno clone;
-- Bento v2;
-- a CommonJS compatibility layer;
-- a package manager;
-- a bundler;
-- a framework for interchangeable engines;
-- its own TypeScript compiler;
-- a sandbox or permission runtime;
-- a runtime for safely executing untrusted code with reduced authority;
-- a collection of compatibility APIs added before Dou has a concrete need for them.
-
-External compatibility may become a future feature if a real need exists.
-
-> **Compatibility is a feature. It is not the architecture.**
-
-## 6. Product north star
-
-The eventual experience should feel small and predictable:
-
-```bash
-dou run main.ts
-dou test
-dou build main.ts
-dou fmt
-```
-
-These commands are product direction, not a promise that all of them exist in the Initial Runtime.
-
-Each command appears only when real behavior justifies it.
-
-## 7. Dou Initial Runtime
-
-The first publicly usable Dou runtime is defined as:
-
-> **Dou Initial Runtime: un ejecutable TypeScript autocontenido capaz de ejecutar programas locales compuestos, interactuar con el host, consumir servicios externos y mantener un servicio HTTP, conservando un único modelo de ejecución, una API nativa pequeña y la autoridad normal del proceso que lo ejecuta.**
-
-The Initial Runtime is released as `v0.1.0`.
-
-This definition is a product boundary, not a checklist copied from another runtime.
-
-## 8. Canonical roadmap to v0.1.0
-
-The roadmap is canonical. It fixes the product capability and order of every milestone required for the Initial Runtime.
+The following remain valid concepts:
 
 ```text
-M0   TypeScript execution and runtime core        DONE
- ↓
-M1   Local program composition                     DONE
- ↓
-M2   Asynchronous host execution                   DONE
- ↓
-M3   Fundamental local text I/O                    DONE
- ↓
-M4   TypeScript program contract                   DONE
- ↓
-M5   Invocation context
- ↓
+CLI orchestration
+module resolution and graph policy
+complete validation before execution
+host APIs
+host concurrency
+run lifecycle
+process authority
+TypeScript declarations
+end-to-end behavior tests
+```
+
+The following are bootstrap-only and must disappear from the canonical path:
+
+```text
+frontend.Transform TypeScript → JavaScript
+tdewolff JavaScript AST as program analysis input
+JavaScript module wrappers
+module.Module.Code containing JavaScript
+goја compile / execution
+Goja values / objects / promises
+Goja-specific exception and promise tracking
+```
+
+Historical M0-M5 documents remain historical records. Where they conflict with this Thesis, this Thesis takes precedence.
+
+## 12. Native-core transition gate
+
+Product capability development pauses after the M5 bootstrap capability until the native core regains M0-M5 behavioral parity.
+
+The transition is implemented on one branch and does not become a multiple-engine product.
+
+Internal transition stages are:
+
+```text
+N0  Correct the canonical invariant
+N1  Native synchronous execution proof
+N2  Native module execution
+N3  Native runtime values/functions/errors
+N4  Native async / Promise / await semantics
+N5  Reconnect host surface and regain M0-M5 parity
+N6  Remove JavaScript execution dependencies
+```
+
+These `N` stages are migration checkpoints, not public product milestones.
+
+The transition is complete only when:
+
+```text
+all accepted M0-M5 behavior is green
+no generated JavaScript is required
+no JavaScript AST is required for execution
+no JavaScript engine is required
+Goja is absent from direct dependencies
+esbuild is absent from direct dependencies
+tdewolff JavaScript parser is absent from direct dependencies
+CGO_ENABLED=0 go build ./cmd/dou succeeds
+```
+
+## 13. Canonical roadmap after native parity
+
+Once the native-core transition is complete, the Initial Runtime roadmap resumes:
+
+```text
 M6   Binary data through local I/O
  ↓
 M7   Outbound HTTP/HTTPS
@@ -264,343 +404,79 @@ M10  Initial Public Runtime
 Dou v0.1.0
 ```
 
-The roadmap fixes **what problem is solved and in what order**. A BDD and SDD derive **how Dou solves that problem** under the Design Law.
+The existing product objective remains:
 
-A BDD or SDD may reduce a mechanism when evidence shows a simpler complete solution. It may not silently change the milestone objective, reorder milestones, or introduce an adjacent product capability because implementation work makes it convenient.
+> **Dou Initial Runtime: a self-contained TypeScript executable capable of running composed local programs, interacting with the host, consuming external services and maintaining an HTTP service while preserving one execution model, a small native API and the normal authority of the launching process.**
 
-### M0 — TypeScript execution and runtime core
+## 14. What Dou is not
 
-**Status:** Complete.
+Dou is not, by default:
 
-> Dou can execute a single-file TypeScript program through a self-contained Go runtime.
+- a Node.js clone;
+- a Bun clone;
+- a Deno clone;
+- Bento v2;
+- a JavaScript runtime;
+- a JavaScript-engine wrapper;
+- an engine-selection framework;
+- a Node compatibility layer;
+- a package manager;
+- a bundler;
+- a sandbox;
+- a permission runtime;
+- a new TypeScript dialect created accidentally through optimization;
+- a JIT project before interpreter correctness and measurements justify one.
 
-M0 establishes `dou run`, in-memory TypeScript lowering, Goja as the only engine, the single-owner rule, `Post`, `Ref`/`Unref`, Promise settlement on the owner, explicit error boundaries, and a self-contained Go runtime.
+Compatibility may become a feature when a concrete requirement exists.
 
-### M1 — Local program composition
+> **Compatibility is a feature. It is not the architecture.**
 
-**Status:** Complete.
-
-> Dou can execute a TypeScript program composed of multiple local modules.
-
-M1 establishes Dou's native local module model, complete graph validation, deterministic local resolution, dependency-first initialization, and one execution per resolved module.
-
-It does not establish package management or compatibility resolution.
-
-### M2 — Asynchronous host execution
-
-**Status:** Complete.
-
-> Dou can perform real asynchronous host work without violating the single-Goja-owner model.
-
-M2 proves host work outside Goja, owner-only Promise interaction, liveness for accepted work, failed-run isolation, and one execution model.
-
-### M3 — Fundamental local text I/O
-
-**Status:** Complete.
-
-> Dou can asynchronously read and write local UTF-8 text files.
-
-M3 introduces the first fundamental host-I/O capability and deliberately stops at UTF-8 text.
-
-### M4 — TypeScript program contract
-
-**Status:** Complete.
-
-> Dou owns the TypeScript program contract presented to its users.
-
-M4 makes TypeScript explicitly the public programming model, makes emitted JavaScript an internal implementation detail, and publishes the canonical TypeScript declaration of the native runtime surface.
-
-### M5 — Invocation context
-
-**Status:** Next.
-
-> A Dou program can receive explicit configuration from the process that launches it.
-
-M5 establishes the smallest process-to-program boundary required for program arguments and environment configuration.
-
-It does not introduce Node `process` compatibility, dotenv, a CLI parsing framework, a configuration framework, subprocesses, or mutable process-global architecture.
-
-### M6 — Binary data through local I/O
-
-> A Dou program can read and write arbitrary local file contents without interpreting those contents as text.
-
-M6 extends the concrete filesystem capability created by M3 and, because arbitrary file contents require bytes, derives Dou's binary host boundary from a real requirement.
-
-Its BDD/SDD must define the ECMAScript representation, Go representation, ownership, copying, mutation, async integration, and failure semantics without introducing a speculative binary framework.
-
-M6 does not expand the filesystem merely because adjacent operations exist.
-
-### M7 — Outbound HTTP/HTTPS
-
-> A Dou program can perform a complete asynchronous HTTP exchange with an external service.
-
-M7 satisfies the Initial Runtime requirement to consume external services.
-
-It must compose with the existing async model and the binary/text boundaries already established. Go's standard `net/http` is the first implementation mechanism to evaluate.
-
-M7 does not require Fetch compatibility, browser API compatibility, Node HTTP compatibility, WebSocket, raw TCP/UDP, or a networking framework.
-
-### M8 — Inbound HTTP and long-lived runtime
-
-> A Dou program can remain alive, receive HTTP requests, execute TypeScript handlers through the single Goja owner, and return HTTP responses.
-
-M8 satisfies the Initial Runtime requirement to maintain an HTTP service.
-
-It must prove that concurrent Go request handling, asynchronous TypeScript handlers, persistent liveness, clean service termination, and exactly one Goja owner remain one coherent execution model.
-
-M8 does not introduce an application framework, router framework, middleware framework, worker runtime, WebSocket, or raw TCP server API.
-
-### M9 — Runtime hardening
-
-> Dou presents a predictable, TypeScript-facing runtime boundary suitable for programs written by people other than its authors.
-
-M9 introduces no new major host domain. It closes the cross-cutting behavior required before publication:
-
-- TypeScript-facing diagnostics and useful source locations;
-- consistent host failure behavior;
-- fatal-run and liveness correctness;
-- clean long-lived shutdown behavior;
-- race and resource-leak validation;
-- documented process-authority behavior;
-- explicit unsupported behavior;
-- no avoidable leakage of generated-JavaScript or internal runtime mechanics into the user debugging model.
-
-M9 must audit that every host capability remains consistent with the process-authority model defined by this Thesis.
-
-### M10 — Initial Public Runtime
-
-> A user without Go, Node, or another JavaScript toolchain can obtain, identify, execute, and understand the completed Dou runtime as one self-contained executable.
-
-M10 productizes the runtime rather than adding another major programming domain.
-
-It establishes at least:
-
-- `v0.1.0`;
-- versioned release artifacts;
-- explicitly supported platform(s);
-- self-contained runtime executable;
-- canonical TypeScript declarations in the release;
-- runtime version identification and command help;
-- installation and Initial Runtime documentation;
-- release CI and end-to-end tests against the release artifact;
-- a final process-authority consistency audit.
-
-The release must validate three complete program classes:
+## 15. Canonical documentation hierarchy
 
 ```text
-local composed program
-HTTP client program
-long-lived HTTP service
+DESIGN-LAW.md
+      │
+      ▼
+THESIS.md
+      │
+      ▼
+milestones/Mx/BDD.md
+      │
+      ▼
+milestones/Mx/SDD.md
+      │
+      ▼
+code + tests
 ```
 
-## 9. Why this order is fixed
+Rules:
 
-The order follows dependency of capabilities, not precedent from other runtimes.
+1. `DESIGN-LAW.md` governs how Dou is designed.
+2. `THESIS.md` governs what runtime Dou is building.
+3. BDDs define accepted observable behavior.
+4. SDDs derive the smallest complete implementation.
+5. Code implements those documents; it does not silently redefine them.
+6. Higher-level canonical documents override accidental lower-level implementation decisions.
+
+## 16. North star
+
+The eventual experience remains deliberately small:
+
+```bash
+dou run main.ts
+dou test
+dou build main.ts
+dou fmt
+```
+
+The architectural north star is literal:
 
 ```text
-M5 configuration
- ↓
-M6 arbitrary data
- ↓
-M7 communication outward
- ↓
-M8 communication inward + persistence
- ↓
-M9 public-runtime correctness
- ↓
-M10 distribution
+TypeScript
+   ↓
+Dou
+   ↓
+Go
 ```
 
-- M5 precedes later host capabilities because configurable programs must not hard-code host and network settings.
-- M6 uses a concrete filesystem need to establish bytes before HTTP becomes a second binary-data consumer.
-- M7 establishes the simpler TypeScript-initiated network direction before external events enter the runtime.
-- M8 is the final major execution-model expansion required by the Initial Runtime definition.
-- M9 hardens the completed runtime model instead of mixing public-product cleanup into each new host domain.
-- M10 publishes and validates the completed Initial Runtime; it does not hide unfinished runtime design behind packaging.
-
-## 10. Process authority rule
-
-Dou follows the ordinary Go-style process authority model.
-
-> **A Dou program is a normal user program with the authority of the process that executes it.**
-
-The operating system is Dou's authority boundary. Dou does not introduce an internal permission model for the Initial Runtime.
-
-Every BDD from M5 onward must answer:
-
-```text
-What host capability does this milestone expose?
-Which operating-system/process authority does that capability use?
-Does Dou preserve that authority model without inventing a second policy layer?
-What behavior is explicit in the API?
-What behavior remains deliberately outside the milestone?
-```
-
-Examples:
-
-```text
-process environment
-  → if a value is visible to the Dou process and the API can name it,
-    the TypeScript program may read it
-
-filesystem
-  → if the Dou process can access a path and the Dou filesystem API supports the operation,
-    the TypeScript program may perform it
-
-network
-  → if the Dou process can reach or bind an endpoint and the Dou network API supports the operation,
-    the TypeScript program may use that authority
-```
-
-This rule does not require Dou to expose every process capability. The roadmap still controls which APIs exist.
-
-It does mean that Dou must not pretend that API omission, named lookup, or lack of enumeration is a sandbox or security boundary.
-
-A future sandbox, permission system, reduced-authority mode, or untrusted-code execution model requires its own concrete product requirement and an explicit Thesis amendment.
-
-## 11. Deliberate roadmap change made during M0
-
-The original roadmap separated the stages more strictly:
-
-```text
-M0  TypeScript → Goja
-M1  modules
-M2  lifecycle / async
-M3  I/O
-```
-
-Research into Goja showed that ownership and returning work to the owner are correctness conditions for future async integration.
-
-M0 therefore absorbed only the minimum required infrastructure:
-
-```text
-single owner
-Post
-Ref / Unref
-Promise owner-side settlement test
-```
-
-This historical change remains documented because it demonstrates the correct way to amend a roadmap when technical evidence proves a foundational ordering issue.
-
-## 12. Milestone discipline
-
-Every milestone lives at:
-
-```text
-docs/milestones/Mx/
-├── BDD.md
-└── SDD.md
-```
-
-The mandatory process is:
-
-```text
-THESIS
-  ↓
-canonical milestone objective
-  ↓
-BDD
-  ↓
-human validation
-  ↓
-SDD
-  ↓
-human validation
-  ↓
-implementation
-  ↓
-tests / CI
-  ↓
-review
-  ↓
-merge
-```
-
-Creating a branch or writing code does not replace design validation.
-
-Every BDD and SDD must answer:
-
-> **How would the creators of Go do it?**
-
-The answer must distinguish documented Go principles from Dou-specific design inference.
-
-## 13. Roadmap change rule
-
-The canonical roadmap is not silently mutable.
-
-A milestone may not be skipped, reordered, split, merged, replaced, or broadened merely because an adjacent capability appears useful during implementation.
-
-A roadmap change requires:
-
-```text
-concrete evidence
-      ↓
-identified conflict with current roadmap
-      ↓
-Design Law analysis
-      ↓
-explicit THESIS.md amendment
-      ↓
-human review
-      ↓
-only then milestone work changes
-```
-
-“Other runtimes have it”, “it may be useful later”, and “we are already touching this code” are not sufficient reasons.
-
-## 14. Scope boundary for v0.1.0
-
-The following are explicitly not required for the Initial Runtime:
-
-- package manager, npm compatibility, `node_modules`, CommonJS;
-- bundling;
-- `dou test`, `dou build`, `dou fmt`;
-- LSP, IDE integration, REPL;
-- JSX/TSX;
-- full semantic TypeScript checking;
-- TypeScript-Go migration;
-- dynamic import and top-level await;
-- WebSocket;
-- raw TCP/UDP APIs;
-- workers;
-- subprocess APIs;
-- filesystem watchers;
-- a general-purpose streams framework;
-- Node or Web compatibility layers;
-- plugin or native-addon systems;
-- database APIs;
-- a Dou-specific crypto framework;
-- a permission/sandbox framework.
-
-Their absence does not make `v0.1.0` incomplete.
-
-## 15. Evolution criterion
-
-Dou grows by adding the least mechanism required to acquire one complete capability already defined by the roadmap.
-
-Before accepting new architecture, ask:
-
-> **What can we remove and still solve the problem correctly?**
-
-The goal is not to minimize lines of code at any cost. The goal is to minimize the number of independent concepts a developer must keep in mind to understand Dou.
-
-## 16. Final rule
-
-Dou must evolve without losing its identity:
-
-```text
-TypeScript as the programming model
-Dou frontend owns program structure
-Goja owns ECMAScript execution
-Dou host runtime owns the host environment
-Go as implementation and design discipline
-OS process is the authority boundary
-one Goja owner
-small explicit primitives
-composition before compatibility
-one runtime
-one way
-```
-
-**TypeScript, with Go underneath.**  
 **One runtime. One way.**
