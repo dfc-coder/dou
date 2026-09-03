@@ -45,6 +45,7 @@ M6   Binary Local I/O                    DONE
 M7   Outbound HTTP/HTTPS                 DONE
 M8   Inbound HTTP / long-lived runtime   DONE
 P1   Practical Web Core                  DONE
+B0   Runtime Benchmark Baseline          DONE
 ```
 
 The executable compatibility baseline lives in `internal/compatibility/typescript_test.go`. It distinguishes supported behavior from explicit compatibility gaps. Those gaps remain part of the TypeScript target and form a continuous backlog while capability work proceeds.
@@ -148,6 +149,41 @@ async function handle(request) {
 ```
 
 P1 has an executable create/read/update/delete acceptance test using the real `dou.http.request` and `dou.http.serve` paths.
+
+## Runtime benchmark baseline
+
+B0 adds a framework-free comparison harness for:
+
+```text
+Dou   dou.http.serve
+Node  node:http
+Deno  Deno.serve
+Bun   Bun.serve
+```
+
+The benchmark uses the same stdlib-only Go load generator for all runtimes and includes three workloads:
+
+```text
+hello   raw HTTP handler path
+json    body → JSON.parse → object work → JSON.stringify
+async   inbound HTTP → outbound HTTP → Promise continuation → response
+```
+
+It records throughput, p50/p95/p99/p99.9/max latency, startup time and Linux RSS/peak RSS when available. The harness is diagnostic; GitHub Actions performance numbers are not treated as publication-quality claims.
+
+Quick Dou-only run:
+
+```bash
+go run ./bench/cmd/runtimebench \
+  -runtimes dou \
+  -workloads hello,json,async \
+  -concurrency 1,16,64 \
+  -warmup 500ms \
+  -duration 2s \
+  -out bench/results/dou.json
+```
+
+See [`bench/README.md`](bench/README.md) for the cross-runtime methodology and recommended baseline command.
 
 ## Native TypeScript frontend
 
@@ -263,6 +299,8 @@ That includes filesystem and network authority allowed to the process. Dou does 
 - [`docs/milestones/M7/SDD.md`](docs/milestones/M7/SDD.md) — M7 HTTP client ownership and lifecycle design.
 - [`docs/milestones/M8/BDD.md`](docs/milestones/M8/BDD.md) — M8 inbound HTTP behavior.
 - [`docs/milestones/M8/SDD.md`](docs/milestones/M8/SDD.md) — M8 server ownership and long-lived runtime design.
+- [`docs/milestones/B0/BDD.md`](docs/milestones/B0/BDD.md) — B0 benchmark behavior and acceptance criteria.
+- [`docs/milestones/B0/SDD.md`](docs/milestones/B0/SDD.md) — B0 methodology and diagnostic design.
 
 ## Verify
 
@@ -276,7 +314,7 @@ go test -race ./...
 CGO_ENABLED=0 go build -o dou ./cmd/dou
 ```
 
-CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, guards against a hand-written frontend parser, runs the compatibility baseline and executes module, async, top-level-await, filesystem and HTTP regression tests. P1's full CRUD acceptance runs inside `go test ./...`.
+CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, guards against a hand-written frontend parser, runs the compatibility baseline and executes module, async, top-level-await, filesystem and HTTP regression tests. P1's full CRUD acceptance runs inside `go test ./...`; B0 adds a short Dou-only benchmark harness smoke without performance thresholds.
 
 ## Roadmap
 
@@ -288,6 +326,7 @@ M6     binary data through local I/O          DONE
 M7     outbound HTTP/HTTPS                    DONE
 M8     inbound HTTP and long-lived runtime    DONE
 P1     Practical Web Core                     DONE
+B0     Runtime Benchmark Baseline             DONE
 M9     runtime hardening                      NEXT
 M10    Initial Public Runtime
 ```
