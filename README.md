@@ -60,7 +60,7 @@ N5  host parity / M0-M5 parity               PENDING
 N6  remove JavaScript dependencies            PENDING
 ```
 
-The branch already executes TypeScript directly through Dou-owned syntax, instructions, values, functions, closures, modules, arrays/objects and synchronous error semantics. It does not use generated JavaScript or Goja on that native path.
+The branch already executes TypeScript directly through Dou-owned syntax, instructions, values, functions, lexical closures, modules, arrays/objects and synchronous error semantics. It does not use generated JavaScript or Goja on that native path.
 
 The branch is intentionally not merge-ready until native M0-M5 parity is complete and the bootstrap JavaScript dependencies are deleted.
 
