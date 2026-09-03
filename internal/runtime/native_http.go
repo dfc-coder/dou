@@ -34,10 +34,10 @@ type nativeHTTPOutgoingResponse struct {
 }
 
 func nativeHTTPHostValue() NativeValue {
-	return NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+	return nativeObjectValue(map[string]NativeValue{
 		"request": nativeBuiltinValue("dou.http.request", NativeValue{}),
 		"serve":   nativeBuiltinValue("dou.http.serve", NativeValue{}),
-	}}
+	})
 }
 
 func (f *nativeFrame) callHTTPHostBuiltin(builtin *nativeBuiltin, args []NativeValue) (NativeValue, bool, error) {
@@ -87,7 +87,6 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 		}
 		req, requestErr := http.NewRequestWithContext(state.ctx, method, url, bodyReader)
 		if requestErr == nil && headers != nil {
-			// headers is already an invocation-time snapshot owned by this worker.
 			req.Header = headers
 		}
 
@@ -104,8 +103,6 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 			responseBody, requestErr = io.ReadAll(response.Body)
 			if requestErr == nil {
 				status = response.StatusCode
-				// The worker transfers ownership of this immutable header map to
-				// the runtime task after the response has finished reading.
 				responseHeaders = response.Header
 			}
 		}
@@ -136,20 +133,20 @@ func nativeHTTPRequestOptions(args []NativeValue) (string, http.Header, []byte, 
 		return "", nil, nil, nativeTypeError("dou.http.request: options must be an object")
 	}
 
-	if value, ok := options.Object["method"]; ok && value.Kind != NativeUndefined {
+	if value, ok := options.Object.get("method"); ok && value.Kind != NativeUndefined {
 		if value.Kind != NativeString {
 			return "", nil, nil, nativeTypeError("dou.http.request: method must be a string")
 		}
 		method = value.String
 	}
-	if value, ok := options.Object["headers"]; ok && value.Kind != NativeUndefined {
+	if value, ok := options.Object.get("headers"); ok && value.Kind != NativeUndefined {
 		parsed, err := nativeHTTPHeadersSnapshot(value, "dou.http.request")
 		if err != nil {
 			return "", nil, nil, err
 		}
 		headers = parsed
 	}
-	if value, ok := options.Object["body"]; ok && value.Kind != NativeUndefined {
+	if value, ok := options.Object.get("body"); ok && value.Kind != NativeUndefined {
 		switch value.Kind {
 		case NativeString:
 			body = []byte(value.String)
@@ -218,10 +215,13 @@ func (f *nativeFrame) nativeHTTPServe(args []NativeValue) (NativeValue, error) {
 		}
 	}()
 
-	return NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
-		"address": {Kind: NativeString, String: listener.Addr().String()},
-		"close":   nativeBuiltinValue("dou.http.server.close", NativeValue{Kind: NativeNumber, Number: float64(id)}),
-	}}, nil
+	return NativeValue{Kind: NativeObjectValue, Object: newNativeObjectOrdered(
+		[]string{"address", "close"},
+		[]NativeValue{
+			{Kind: NativeString, String: listener.Addr().String()},
+			nativeBuiltinValue("dou.http.server.close", NativeValue{Kind: NativeNumber, Number: float64(id)}),
+		},
+	)}, nil
 }
 
 func (f *nativeFrame) handleNativeHTTPRequest(
@@ -241,12 +241,9 @@ func (f *nativeFrame) handleNativeHTTPRequest(
 	}
 
 	incoming := nativeHTTPIncomingRequest{
-		method: request.Method,
-		url:    request.URL.String(),
-		host:   request.Host,
-		// ServeHTTP does not touch the request again until this handler
-		// returns, so the runtime owner can borrow the immutable header map
-		// while the HTTP goroutine waits for the response.
+		method:  request.Method,
+		url:     request.URL.String(),
+		host:    request.Host,
 		headers: request.Header,
 		body:    body,
 	}
@@ -262,17 +259,12 @@ func (f *nativeFrame) handleNativeHTTPRequest(
 			return nil
 		}
 
-		// Fast path: synchronous handlers do not need an artificial Promise,
-		// Promise reaction, or microtask just to hand a response back to Go.
 		if value.Kind != NativePromiseValue || value.Promise == nil {
 			result <- nativeHTTPResponseFromHandlerValue(value)
 			return nil
 		}
 
 		promise := value.Promise
-		// An async function that completed without suspension already has a
-		// settled Promise. Treat the HTTP host as an internal observer and avoid
-		// scheduling an otherwise redundant reaction microtask.
 		if promise.state == nativePromiseFulfilled {
 			promise.handled = true
 			result <- nativeHTTPResponseFromHandlerValue(promise.result)
@@ -358,24 +350,32 @@ func nativeHTTPHeadersSnapshot(value NativeValue, api string) (http.Header, erro
 	if value.Kind != NativeObjectValue || value.Object == nil {
 		return nil, nativeTypeError("%s: headers must be an object", api)
 	}
-	headers := make(http.Header, len(value.Object))
-	for name, headerValue := range value.Object {
+	headers := make(http.Header, value.Object.len())
+	var snapshotErr error
+	value.Object.rangeValues(func(name string, headerValue NativeValue) bool {
 		switch headerValue.Kind {
 		case NativeString:
 			headers.Add(name, headerValue.String)
 		case NativeArrayValue:
 			if headerValue.Array == nil {
-				return nil, nativeTypeError("%s: header %q must contain strings", api, name)
+				snapshotErr = nativeTypeError("%s: header %q must contain strings", api, name)
+				return false
 			}
 			for _, item := range headerValue.Array.elements {
 				if item.Kind != NativeString {
-					return nil, nativeTypeError("%s: header %q must contain strings", api, name)
+					snapshotErr = nativeTypeError("%s: header %q must contain strings", api, name)
+					return false
 				}
 				headers.Add(name, item.String)
 			}
 		default:
-			return nil, nativeTypeError("%s: header %q must be a string or string[]", api, name)
+			snapshotErr = nativeTypeError("%s: header %q must be a string or string[]", api, name)
+			return false
 		}
+		return true
+	})
+	if snapshotErr != nil {
+		return nil, snapshotErr
 	}
 	return headers, nil
 }
@@ -389,25 +389,31 @@ func nativeHTTPHeadersValue(headers http.Header) NativeValue {
 		}
 		object[name] = NativeValue{Kind: NativeArrayValue, Array: &nativeArray{elements: elements}}
 	}
-	return NativeValue{Kind: NativeObjectValue, Object: object}
+	return nativeObjectValue(object)
 }
 
 func nativeHTTPResponseValue(status int, headers http.Header, body []byte) NativeValue {
-	return NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
-		"status":  {Kind: NativeNumber, Number: float64(status)},
-		"headers": nativeHTTPHeadersValue(headers),
-		"body":    nativeBytesValue(body),
-	}}
+	return NativeValue{Kind: NativeObjectValue, Object: newNativeObjectOrdered(
+		[]string{"status", "headers", "body"},
+		[]NativeValue{
+			{Kind: NativeNumber, Number: float64(status)},
+			nativeHTTPHeadersValue(headers),
+			nativeBytesValue(body),
+		},
+	)}
 }
 
 func nativeHTTPServerRequestValue(request nativeHTTPIncomingRequest) NativeValue {
-	return NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
-		"method":  {Kind: NativeString, String: request.method},
-		"url":     {Kind: NativeString, String: request.url},
-		"host":    {Kind: NativeString, String: request.host},
-		"headers": nativeHTTPHeadersValue(request.headers),
-		"body":    nativeBytesValue(request.body),
-	}}
+	return NativeValue{Kind: NativeObjectValue, Object: newNativeObjectOrdered(
+		[]string{"method", "url", "host", "headers", "body"},
+		[]NativeValue{
+			{Kind: NativeString, String: request.method},
+			{Kind: NativeString, String: request.url},
+			{Kind: NativeString, String: request.host},
+			nativeHTTPHeadersValue(request.headers),
+			nativeBytesValue(request.body),
+		},
+	)}
 }
 
 func nativeHTTPServerResponseSnapshot(value NativeValue) (nativeHTTPOutgoingResponse, error) {
@@ -415,20 +421,20 @@ func nativeHTTPServerResponseSnapshot(value NativeValue) (nativeHTTPOutgoingResp
 		return nativeHTTPOutgoingResponse{}, nativeTypeError("dou.http.serve: handler must return a response object")
 	}
 	response := nativeHTTPOutgoingResponse{status: http.StatusOK}
-	if status, ok := value.Object["status"]; ok && status.Kind != NativeUndefined {
+	if status, ok := value.Object.get("status"); ok && status.Kind != NativeUndefined {
 		if status.Kind != NativeNumber || status.Number != float64(int(status.Number)) || status.Number < 100 || status.Number > 999 {
 			return nativeHTTPOutgoingResponse{}, nativeTypeError("dou.http.serve: response status must be an integer from 100 to 999")
 		}
 		response.status = int(status.Number)
 	}
-	if headers, ok := value.Object["headers"]; ok && headers.Kind != NativeUndefined {
+	if headers, ok := value.Object.get("headers"); ok && headers.Kind != NativeUndefined {
 		parsed, err := nativeHTTPHeadersSnapshot(headers, "dou.http.serve")
 		if err != nil {
 			return nativeHTTPOutgoingResponse{}, err
 		}
 		response.headers = parsed
 	}
-	if body, ok := value.Object["body"]; ok && body.Kind != NativeUndefined {
+	if body, ok := value.Object.get("body"); ok && body.Kind != NativeUndefined {
 		switch body.Kind {
 		case NativeString:
 			response.text = body.String
