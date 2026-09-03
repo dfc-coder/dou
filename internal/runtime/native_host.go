@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	nativeMaxSleepMilliseconds = int64(math.MaxInt64) / int64(time.Millisecond)
+	nativeMaxSleepMilliseconds  = int64(math.MaxInt64) / int64(time.Millisecond)
 	nativeHostTaskQueueCapacity = 1024
 )
 
