@@ -5,9 +5,9 @@ import (
 	"math"
 )
 
-// Value is the B2 compact-value prototype. It is deliberately a handle/value
-// word rather than a hidden Go pointer: Go's GC must continue seeing all real
-// pointers through compactHeap's typed arenas.
+// Value is Dou's compact 32-bit runtime storage word. Immediate values live
+// directly in the word; boxed values use a typed tag plus a handle into a
+// Go-owned compactHeap. Real Go pointers remain visible to Go's GC.
 type Value uint32
 
 const (
@@ -47,16 +47,19 @@ const (
 	compactSmallIntMax = (1 << (compactPayloadBits - 1)) - 1
 )
 
+// compactBox deliberately uses one reusable arena rather than one typed slice
+// per value kind. A box is larger than Value, but only boxed values need one;
+// undefined/null/bool/small integers remain allocation-free 4-byte values.
+type compactBox struct {
+	tag    compactTag
+	number float64
+	text   string
+	ref    any
+}
+
 type compactHeap struct {
-	numbers   []float64
-	strings   []string
-	objects   []*nativeObject
-	arrays    []*nativeArray
-	functions []*nativeFunction
-	promises  []*nativePromise
-	bytes     []*nativeBytes
-	errors    []*nativeError
-	builtins  []*nativeBuiltin
+	boxes []compactBox
+	free  []uint32
 }
 
 func compactSpecialValue(special compactSpecial) Value {
@@ -109,52 +112,153 @@ func compactHandleIndex(value Value, tag compactTag, length int) (int, bool) {
 	return index, index >= 0 && index < length
 }
 
-func (heap *compactHeap) encode(value NativeValue) (Value, error) {
+func compactImmediate(value NativeValue) (Value, bool) {
 	switch value.Kind {
 	case NativeUndefined:
-		return compactSpecialValue(compactSpecialUndefined), nil
+		return compactSpecialValue(compactSpecialUndefined), true
 	case NativeNull:
-		return compactSpecialValue(compactSpecialNull), nil
+		return compactSpecialValue(compactSpecialNull), true
 	case NativeBoolean:
 		if value.Boolean {
-			return compactSpecialValue(compactSpecialTrue), nil
+			return compactSpecialValue(compactSpecialTrue), true
 		}
-		return compactSpecialValue(compactSpecialFalse), nil
+		return compactSpecialValue(compactSpecialFalse), true
 	case NativeNumber:
 		if !math.IsNaN(value.Number) && !math.IsInf(value.Number, 0) && math.Trunc(value.Number) == value.Number && value.Number >= compactSmallIntMin && value.Number <= compactSmallIntMax {
 			if compact, ok := compactSmallIntValue(int32(value.Number)); ok {
-				return compact, nil
+				return compact, true
 			}
 		}
-		heap.numbers = append(heap.numbers, value.Number)
-		return compactHandleValue(compactTagNumber, len(heap.numbers)-1)
-	case NativeString:
-		heap.strings = append(heap.strings, value.String)
-		return compactHandleValue(compactTagString, len(heap.strings)-1)
-	case NativeObjectValue:
-		heap.objects = append(heap.objects, value.Object)
-		return compactHandleValue(compactTagObject, len(heap.objects)-1)
-	case NativeArrayValue:
-		heap.arrays = append(heap.arrays, value.Array)
-		return compactHandleValue(compactTagArray, len(heap.arrays)-1)
-	case NativeFunctionValue:
-		heap.functions = append(heap.functions, value.Function)
-		return compactHandleValue(compactTagFunction, len(heap.functions)-1)
-	case NativePromiseValue:
-		heap.promises = append(heap.promises, value.Promise)
-		return compactHandleValue(compactTagPromise, len(heap.promises)-1)
-	case NativeUint8ArrayValue:
-		heap.bytes = append(heap.bytes, value.Bytes)
-		return compactHandleValue(compactTagBytes, len(heap.bytes)-1)
-	case NativeErrorValue:
-		heap.errors = append(heap.errors, value.Error)
-		return compactHandleValue(compactTagError, len(heap.errors)-1)
-	case NativeBuiltinValue:
-		heap.builtins = append(heap.builtins, value.Builtin)
-		return compactHandleValue(compactTagBuiltin, len(heap.builtins)-1)
-	default:
-		return 0, fmt.Errorf("native runtime: unsupported compact value kind %d", value.Kind)
 	}
+	return 0, false
+}
+
+func compactBoxTag(value NativeValue) (compactTag, error) {
+	switch value.Kind {
+	case NativeNumber:
+		return compactTagNumber, nil
+	case NativeString:
+		return compactTagString, nil
+	case NativeObjectValue:
+		return compactTagObject, nil
+	case NativeArrayValue:
+		return compactTagArray, nil
+	case NativeFunctionValue:
+		return compactTagFunction, nil
+	case NativePromiseValue:
+		return compactTagPromise, nil
+	case NativeUint8ArrayValue:
+		return compactTagBytes, nil
+	case NativeErrorValue:
+		return compactTagError, nil
+	case NativeBuiltinValue:
+		return compactTagBuiltin, nil
+	default:
+		return 0, fmt.Errorf("native runtime: unsupported boxed compact value kind %d", value.Kind)
+	}
+}
+
+func compactBoxFromNative(tag compactTag, value NativeValue) compactBox {
+	box := compactBox{tag: tag}
+	switch tag {
+	case compactTagNumber:
+		box.number = value.Number
+	case compactTagString:
+		box.text = value.String
+	case compactTagObject:
+		box.ref = value.Object
+	case compactTagArray:
+		box.ref = value.Array
+	case compactTagFunction:
+		box.ref = value.Function
+	case compactTagPromise:
+		box.ref = value.Promise
+	case compactTagBytes:
+		box.ref = value.Bytes
+	case compactTagError:
+		box.ref = value.Error
+	case compactTagBuiltin:
+		box.ref = value.Builtin
+	}
+	return box
+}
+
+func (heap *compactHeap) allocateBox(box compactBox) (Value, error) {
+	var index int
+	if len(heap.free) > 0 {
+		last := len(heap.free) - 1
+		index = int(heap.free[last])
+		heap.free = heap.free[:last]
+		heap.boxes[index] = box
+	} else {
+		index = len(heap.boxes)
+		heap.boxes = append(heap.boxes, box)
+	}
+	return compactHandleValue(box.tag, index)
+}
+
+func (heap *compactHeap) encode(value NativeValue) (Value, error) {
+	if immediate, ok := compactImmediate(value); ok {
+		return immediate, nil
+	}
+	if heap == nil {
+		return 0, fmt.Errorf("native runtime: boxed compact value requires heap")
+	}
+	tag, err := compactBoxTag(value)
+	if err != nil {
+		return 0, err
+	}
+	return heap.allocateBox(compactBoxFromNative(tag, value))
+}
+
+func (heap *compactHeap) boxed(value Value) (*compactBox, bool) {
+	if heap == nil {
+		return nil, false
+	}
+	index, ok := compactHandleIndex(value, value.tag(), len(heap.boxes))
+	if !ok {
+		return nil, false
+	}
+	box := &heap.boxes[index]
+	if box.tag != value.tag() {
+		return nil, false
+	}
+	return box, true
+}
+
+func (heap *compactHeap) release(value Value) {
+	tag := value.tag()
+	if tag == compactTagSpecial || tag == compactTagSmallInt || heap == nil {
+		return
+	}
+	index, ok := compactHandleIndex(value, tag, len(heap.boxes))
+	if !ok || heap.boxes[index].tag != tag {
+		return
+	}
+	heap.boxes[index] = compactBox{}
+	heap.free = append(heap.free, uint32(index))
+}
+
+func (heap *compactHeap) replace(old Value, next NativeValue) (Value, error) {
+	if immediate, ok := compactImmediate(next); ok {
+		heap.release(old)
+		return immediate, nil
+	}
+	if heap == nil {
+		return 0, fmt.Errorf("native runtime: boxed compact value requires heap")
+	}
+	nextTag, err := compactBoxTag(next)
+	if err != nil {
+		return 0, err
+	}
+	if old.tag() == nextTag {
+		if box, ok := heap.boxed(old); ok {
+			*box = compactBoxFromNative(nextTag, next)
+			return old, nil
+		}
+	}
+	heap.release(old)
+	return heap.allocateBox(compactBoxFromNative(nextTag, next))
 }
 
 func (heap *compactHeap) decode(value Value) (NativeValue, bool) {
@@ -175,61 +279,66 @@ func (heap *compactHeap) decode(value Value) (NativeValue, bool) {
 	case compactTagSmallInt:
 		number, ok := value.smallInt()
 		return NativeValue{Kind: NativeNumber, Number: float64(number)}, ok
+	}
+
+	box, ok := heap.boxed(value)
+	if !ok {
+		return NativeValue{}, false
+	}
+	switch value.tag() {
 	case compactTagNumber:
-		index, ok := compactHandleIndex(value, compactTagNumber, len(heap.numbers))
-		if !ok {
-			return NativeValue{}, false
-		}
-		return NativeValue{Kind: NativeNumber, Number: heap.numbers[index]}, true
+		return NativeValue{Kind: NativeNumber, Number: box.number}, true
 	case compactTagString:
-		index, ok := compactHandleIndex(value, compactTagString, len(heap.strings))
-		if !ok {
-			return NativeValue{}, false
-		}
-		return NativeValue{Kind: NativeString, String: heap.strings[index]}, true
+		return NativeValue{Kind: NativeString, String: box.text}, true
 	case compactTagObject:
-		index, ok := compactHandleIndex(value, compactTagObject, len(heap.objects))
-		if !ok {
-			return NativeValue{}, false
-		}
-		return NativeValue{Kind: NativeObjectValue, Object: heap.objects[index]}, true
+		object, ok := box.ref.(*nativeObject)
+		return NativeValue{Kind: NativeObjectValue, Object: object}, ok
 	case compactTagArray:
-		index, ok := compactHandleIndex(value, compactTagArray, len(heap.arrays))
-		if !ok {
-			return NativeValue{}, false
-		}
-		return NativeValue{Kind: NativeArrayValue, Array: heap.arrays[index]}, true
+		array, ok := box.ref.(*nativeArray)
+		return NativeValue{Kind: NativeArrayValue, Array: array}, ok
 	case compactTagFunction:
-		index, ok := compactHandleIndex(value, compactTagFunction, len(heap.functions))
-		if !ok {
-			return NativeValue{}, false
-		}
-		return NativeValue{Kind: NativeFunctionValue, Function: heap.functions[index]}, true
+		function, ok := box.ref.(*nativeFunction)
+		return NativeValue{Kind: NativeFunctionValue, Function: function}, ok
 	case compactTagPromise:
-		index, ok := compactHandleIndex(value, compactTagPromise, len(heap.promises))
-		if !ok {
-			return NativeValue{}, false
-		}
-		return NativeValue{Kind: NativePromiseValue, Promise: heap.promises[index]}, true
+		promise, ok := box.ref.(*nativePromise)
+		return NativeValue{Kind: NativePromiseValue, Promise: promise}, ok
 	case compactTagBytes:
-		index, ok := compactHandleIndex(value, compactTagBytes, len(heap.bytes))
-		if !ok {
-			return NativeValue{}, false
-		}
-		return NativeValue{Kind: NativeUint8ArrayValue, Bytes: heap.bytes[index]}, true
+		bytes, ok := box.ref.(*nativeBytes)
+		return NativeValue{Kind: NativeUint8ArrayValue, Bytes: bytes}, ok
 	case compactTagError:
-		index, ok := compactHandleIndex(value, compactTagError, len(heap.errors))
-		if !ok {
-			return NativeValue{}, false
-		}
-		return NativeValue{Kind: NativeErrorValue, Error: heap.errors[index]}, true
+		nativeErr, ok := box.ref.(*nativeError)
+		return NativeValue{Kind: NativeErrorValue, Error: nativeErr}, ok
 	case compactTagBuiltin:
-		index, ok := compactHandleIndex(value, compactTagBuiltin, len(heap.builtins))
-		if !ok {
-			return NativeValue{}, false
-		}
-		return NativeValue{Kind: NativeBuiltinValue, Builtin: heap.builtins[index]}, true
+		builtin, ok := box.ref.(*nativeBuiltin)
+		return NativeValue{Kind: NativeBuiltinValue, Builtin: builtin}, ok
 	default:
 		return NativeValue{}, false
 	}
+}
+
+func encodeCompactOwned(heap **compactHeap, value NativeValue) (Value, error) {
+	if immediate, ok := compactImmediate(value); ok {
+		return immediate, nil
+	}
+	if *heap == nil {
+		*heap = &compactHeap{}
+	}
+	return (*heap).encode(value)
+}
+
+func replaceCompactOwned(heap **compactHeap, old Value, next NativeValue) (Value, error) {
+	if immediate, ok := compactImmediate(next); ok {
+		if *heap != nil {
+			(*heap).release(old)
+		}
+		return immediate, nil
+	}
+	if *heap == nil {
+		*heap = &compactHeap{}
+	}
+	return (*heap).replace(old, next)
+}
+
+func decodeCompactOwned(heap *compactHeap, value Value) (NativeValue, bool) {
+	return heap.decode(value)
 }
