@@ -27,10 +27,10 @@ func gapCase(name string, files map[string]string) compatibilityCase {
 	return compatibilityCase{name: name, files: files, wantGap: "typescript lowering gap"}
 }
 
-// TestTypeScriptCompatibilityBaseline is the TS4 executable compatibility
-// inventory for the pinned Microsoft TypeScript revision. Supported cases must
-// execute; known gaps must remain explicit lowering/runtime gaps rather than
-// being mistaken for syntax restrictions.
+// TestTypeScriptCompatibilityBaseline is the executable compatibility inventory
+// for the pinned Microsoft TypeScript revision. Supported cases must execute;
+// known gaps must remain explicit lowering/runtime gaps rather than being
+// mistaken for syntax restrictions.
 func TestTypeScriptCompatibilityBaseline(t *testing.T) {
 	if os.Getenv(frontend.TypeScriptCompilerEnv) == "" {
 		t.Skipf("%s is not configured", frontend.TypeScriptCompilerEnv)
@@ -56,6 +56,31 @@ console.log("types")
 		supportedCase("try catch and errors", map[string]string{
 			"main.ts": `try { throw new TypeError("boom") } catch (err) { console.log(err.name, err.message) }`,
 		}, "TypeError boom\n"),
+		supportedCase("if statement and truthiness", map[string]string{
+			"main.ts": `if (0) { console.log("bad") } else if ("dou") { console.log("yes") }`,
+		}, "yes\n"),
+		supportedCase("while statement", map[string]string{
+			"main.ts": `let i = 0; while (i < 3) { i++ } console.log(i)`,
+		}, "3\n"),
+		supportedCase("for statement", map[string]string{
+			"main.ts": `for (let i = 0; i < 3; i++) { console.log(i) }`,
+		}, "0\n1\n2\n"),
+		supportedCase("practical control flow", map[string]string{
+			"main.ts": `
+let total = 0
+for (let i = 0; i < 6; i++) {
+  if (i === 2) continue
+  if (i === 5) break
+  total = total + i
+}
+let calls = 0
+function hit() { calls = calls + 1; return true }
+false && hit()
+true || hit()
+const label = total >= 8 ? "ok" : "bad"
+console.log(total, calls, label, 7 % 4)
+`,
+		}, "8 0 ok 3\n"),
 
 		gapCase("default import", map[string]string{
 			"value.ts": `export const value = 42`,
@@ -67,15 +92,6 @@ console.log("types")
 		}),
 		gapCase("destructuring", map[string]string{
 			"main.ts": `const [a, b] = [20, 22]; console.log(a + b)`,
-		}),
-		gapCase("if statement", map[string]string{
-			"main.ts": `if (true) { console.log("yes") }`,
-		}),
-		gapCase("while statement", map[string]string{
-			"main.ts": `let i = 0; while (i !== 1) { i = 1 } console.log(i)`,
-		}),
-		gapCase("for statement", map[string]string{
-			"main.ts": `for (let i = 0; i !== 1; i = 1) { console.log(i) }`,
 		}),
 		gapCase("switch statement", map[string]string{
 			"main.ts": `const x = 1; switch (x) { case 1: console.log("one"); break }`,
