@@ -180,7 +180,7 @@ No `Engine`, adapter, selector, compatibility mode, or dual-runtime architecture
 
 ## Verification
 
-Final N6 CI passed on the completed implementation and documentation:
+The completed N6 implementation passes:
 
 ```text
 [x] Native TypeScript dependency guard
