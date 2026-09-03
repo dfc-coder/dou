@@ -10,6 +10,8 @@ TypeScript source
       ↓
 Microsoft native TypeScript frontend
       ↓
+official TypeScript AST
+      ↓
 Dou lowering
       ↓
 Dou executable program
@@ -27,11 +29,20 @@ TypeScript is the language contract. Dou does not define a deliberate TypeScript
 
 > Valid TypeScript that Dou cannot yet execute is an implementation gap, not an intentional language restriction.
 
-The Microsoft native TypeScript compiler is the syntax authority. Dou owns lowering and execution. During the current frontend transition, the official compiler API validates the complete program while the remaining bootstrap lowering parser is replaced incrementally by the official AST/program bridge.
+The Microsoft native TypeScript compiler is the sole syntax/AST authority. Dou owns lowering and execution. The hand-written bootstrap lexer/parser has been removed from the production frontend and CI guards against its return.
 
-The pinned Microsoft revision is defined in `internal/frontend/typescript_api.go`.
+The pinned Microsoft revision is defined in `internal/frontend/typescript_api.go`. No JavaScript emit is requested.
 
-No JavaScript emit is requested.
+## Frontend status
+
+```text
+TS1  Official AST bridge                 DONE
+TS2  Official AST lowering               DONE
+TS3  Delete bootstrap parser             DONE
+TS4  TypeScript compatibility baseline   DONE
+```
+
+The executable compatibility baseline lives in `internal/compatibility/typescript_test.go`. It distinguishes supported behavior from explicit compatibility gaps. Those gaps remain part of the TypeScript target and form a continuous backlog while capability work proceeds.
 
 ## Current execution capabilities
 
@@ -40,7 +51,7 @@ The native runtime currently includes:
 ```text
 modules
 functions / closures
-classes used by the accepted runtime contract
+static class methods
 arrays / objects
 a native Promise implementation
 async / await
@@ -82,29 +93,33 @@ go build -o dou ./cmd/dou
 
 The environment variable is explicit so Dou never accidentally executes a JavaScript `tsc` shim found on `PATH`.
 
-## Why an external native frontend today?
-
-Microsoft's Go implementation owns the TypeScript grammar and checker, but its direct Go packages remain internal/unstable. The native compiler already exposes the same functionality through an API process.
-
-This gives Dou the correct responsibility split today:
+## Responsibility split
 
 ```text
 Microsoft
-  TypeScript grammar / diagnostics / program information
+  TypeScript grammar
+  official AST / Program information
+  diagnostics / type information
 
 Dou
-  lowering / module evaluation / values / async / host APIs / execution
+  lowering
+  executable representation
+  module evaluation
+  values
+  async
+  host APIs
+  execution
 ```
 
 When the upstream Go API becomes directly embeddable, `internal/frontend` can switch from IPC to in-process calls without changing the runtime architecture.
 
-## Current compatibility status
+## Current compatibility baseline
 
-The compatibility target is complete support for the TypeScript version Dou declares. The target and current implementation are intentionally distinguished.
+The official frontend parses the declared TypeScript language version. Dou's current runtime lowering still has explicit gaps, including representative cases such as default/namespace imports, destructuring, control-flow statements, optional chaining, nullish coalescing, spread/rest, instance-class semantics, runtime enums, export lists and dynamic import.
 
-The official frontend can already parse the full language. Dou's executable lowering still has known bootstrap-era gaps such as some import forms and runtime constructs. Those are tracked as lowering gaps and are not permanent language-policy restrictions.
+Those are measured implementation gaps, not permanent exclusions.
 
-Semantic type-check rejection is also separate from syntax compatibility. Dou currently asks the official frontend for syntactic diagnostics; annotations do not automatically become runtime assertions.
+Semantic type-check rejection is separate from syntax compatibility. Dou currently asks the official frontend for syntactic diagnostics; annotations do not automatically become runtime assertions.
 
 ## Host surface
 
@@ -131,10 +146,9 @@ Goja / V8 / QuickJS
 Node runtime dependency
 engine selector
 JavaScript fallback
+hand-written TypeScript parser in production
 CGO requirement
 ```
-
-The Microsoft native TypeScript frontend is not an execution backend. It only understands the language and returns compiler information to Dou.
 
 ## Process authority
 
@@ -154,6 +168,7 @@ Dou does not claim to safely execute untrusted TypeScript code. Use external iso
 
 - [`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) — how Dou is designed.
 - [`docs/THESIS.md`](docs/THESIS.md) — what Dou is and the TypeScript compatibility invariant.
+- [`docs/TYPESCRIPT-FRONTEND.md`](docs/TYPESCRIPT-FRONTEND.md) — completed TS1-TS4 frontend stabilization track.
 - [`docs/NATIVE-TYPESCRIPT-TRANSITION.md`](docs/NATIVE-TYPESCRIPT-TRANSITION.md) — JavaScript-runtime removal record.
 - [`docs/N6-NATIVE-RUNTIME-CUTOVER.md`](docs/N6-NATIVE-RUNTIME-CUTOVER.md) — N6 cutover record.
 
@@ -163,18 +178,19 @@ With `DOU_TYPESCRIPT_COMPILER` configured:
 
 ```bash
 go test ./...
+go test ./internal/compatibility -run TestTypeScriptCompatibilityBaseline -v
 go test -race ./...
 CGO_ENABLED=0 go build -o dou ./cmd/dou
 ```
 
-CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, and runs module, async, top-level-await, filesystem and invocation-context smoke tests.
+CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, guards against a hand-written frontend parser, runs the compatibility baseline and executes module, async, top-level-await, filesystem and invocation-context smoke tests.
 
 ## Roadmap
 
 ```text
 N0-N6  native runtime correction              DONE
-TS     official frontend / compatibility      ACTIVE
-M6     binary data through local I/O
+TS1-TS4 official frontend stabilization       DONE
+M6     binary data through local I/O          NEXT
 M7     outbound HTTP/HTTPS
 M8     inbound HTTP and long-lived runtime
 M9     runtime hardening
