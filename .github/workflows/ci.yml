@@ -141,6 +141,32 @@ jobs:
             test "$output" = "true 4 0 255 128 1"
             cmp input.bin output.bin
           )
+      - name: TypeScript HTTP client-server smoke test
+        run: |
+          mkdir -p "$RUNNER_TEMP/dou-http-smoke"
+          cat > "$RUNNER_TEMP/dou-http-smoke/main.ts" <<'TS'
+          async function handle(request) {
+            await dou.sleep(1)
+            return {
+              status: 201,
+              headers: { XDou: "m8" },
+              body: request.body,
+            }
+          }
+
+          async function main() {
+            const server = dou.http.serve("127.0.0.1:0", handle)
+            const response = await dou.http.request("http://" + server.address + "/echo", {
+              method: "POST",
+              body: new Uint8Array([0, 255, 128, 1]),
+            })
+            console.log(response.status, response.body[0], response.body[1], response.body[2], response.body[3])
+            await server.close()
+          }
+          main()
+          TS
+          output=$(PATH=/nonexistent ./dou run "$RUNNER_TEMP/dou-http-smoke/main.ts")
+          test "$output" = "201 0 255 128 1"
       - name: TypeScript invocation context smoke test
         env:
           DOU_M5_SMOKE: from-env
