@@ -10,12 +10,7 @@ type nativeBytes struct {
 	data []byte
 }
 
-var nativeEmptyBytes = &nativeBytes{}
-
 func nativeBytesValue(data []byte) NativeValue {
-	if len(data) == 0 {
-		return NativeValue{Kind: NativeUint8ArrayValue, Bytes: nativeEmptyBytes}
-	}
 	return NativeValue{Kind: NativeUint8ArrayValue, Bytes: &nativeBytes{data: data}}
 }
 
