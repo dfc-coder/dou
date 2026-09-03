@@ -5,117 +5,140 @@
 
 Dou is a **TypeScript-native runtime written in Go**.
 
-It explores one question:
-
-> What would a TypeScript runtime look like if it were designed with Go's philosophy from the beginning?
-
-The architecture is literal:
-
 ```text
-TypeScript
-   ↓
-Dou
-   ↓
-Go
-```
-
-Dou does not transpile TypeScript to JavaScript for execution and does not depend on a JavaScript engine.
-
-## Canonical documentation
-
-```text
-docs/DESIGN-LAW.md
+TypeScript source
       ↓
-docs/THESIS.md
+Microsoft native TypeScript frontend
       ↓
-docs/milestones/Mx/BDD.md
+Dou lowering
       ↓
-docs/milestones/Mx/SDD.md
+Dou executable program
       ↓
-code + tests
-```
-
-[`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) governs **how** Dou is designed.  
-[`docs/THESIS.md`](docs/THESIS.md) governs **what** Dou is, the Initial Runtime target, and the canonical roadmap.
-
-Every BDD and SDD must explicitly answer:
-
-> **How would the creators of Go do it?**
-
-## Current status
-
-M0-M5 behavior now runs on the native TypeScript runtime.
-
-The bounded native-core correction is complete:
-
-```text
-N0  canonical native-TypeScript invariant     DONE
-N1  native synchronous execution              DONE
-N2  native modules                            DONE
-N3  native runtime semantics                  DONE
-N4  native async                              DONE
-N5  host parity / M0-M5 parity               DONE
-N6  remove JavaScript dependencies            DONE
-```
-
-The implementation now has one execution path:
-
-```text
-.ts source
-   ↓
-Dou TypeScript frontend
-   ↓
-Dou executable instructions
-   ↓
 Dou runtime
-   ↓
+      ↓
 Go / OS
 ```
 
-There is no generated JavaScript, JavaScript AST execution model, Goja/V8/QuickJS dependency, engine selector, or JavaScript fallback.
+Dou does **not** transpile TypeScript to JavaScript for execution and does not use a JavaScript engine.
 
-The current public host surface remains deliberately small:
+## Language contract
+
+TypeScript is the language contract. Dou does not define a deliberate TypeScript subset.
+
+> Valid TypeScript that Dou cannot yet execute is an implementation gap, not an intentional language restriction.
+
+The Microsoft native TypeScript compiler is the syntax authority. Dou owns lowering and execution. During the current frontend transition, the official compiler API validates the complete program while the remaining bootstrap lowering parser is replaced incrementally by the official AST/program bridge.
+
+The pinned Microsoft revision is defined in `internal/frontend/typescript_api.go`.
+
+No JavaScript emit is requested.
+
+## Current execution capabilities
+
+The native runtime currently includes:
 
 ```text
-dou
-├── args
-├── env.get(name)
-├── sleep(milliseconds)
-└── fs
-    ├── readText(path)
-    └── writeText(path, text)
+modules
+functions / closures
+classes used by the accepted runtime contract
+arrays / objects
+a native Promise implementation
+async / await
+top-level await
+async module evaluation
+dou.sleep
+dou.fs.readText / writeText
+dou.args
+dou.env.get
 ```
 
-The canonical TypeScript declaration is `types/dou.d.ts`.
-
-### Current public example
+Top-level await is supported directly by the Dou module evaluator:
 
 ```ts
-async function main() {
-  const input = await dou.fs.readText("./input.txt")
-  await dou.fs.writeText("./output.txt", input)
-  console.log(input)
-}
+import { read } from "./reader.ts"
 
-main()
+console.log(await read("./input.txt"))
 ```
 
-Build and run:
+A dependency that suspends during module evaluation completes before its importer is evaluated.
+
+## Native TypeScript frontend
+
+Development currently uses Microsoft's native `tsc --api --async` JSON-RPC endpoint. The compiler process parses TypeScript; it does not execute the user's program.
+
+Install the pinned native frontend:
 
 ```bash
-go build ./cmd/dou
+GOTOOLCHAIN=auto go install github.com/microsoft/TypeScript/tsc/cmd/tsc@cf7b9361a33fa0c8e1afa3cf45fde29c9ab23ec0
+export DOU_TYPESCRIPT_COMPILER="$(go env GOPATH)/bin/tsc"
+```
+
+Then build and run Dou:
+
+```bash
+go build -o dou ./cmd/dou
 ./dou run main.ts
 ```
 
-## Initial Runtime target
+The environment variable is explicit so Dou never accidentally executes a JavaScript `tsc` shim found on `PATH`.
 
-> **Dou Initial Runtime: un ejecutable TypeScript autocontenido capaz de ejecutar programas locales compuestos, interactuar con el host, consumir servicios externos y mantener un servicio HTTP, conservando un único modelo de ejecución, una API nativa pequeña y la autoridad normal del proceso que lo ejecuta.**
+## Why an external native frontend today?
 
-With the native-core correction complete, the capability roadmap resumes with binary local I/O, outbound HTTP/HTTPS, inbound HTTP/long-lived runtime, hardening, and the Initial Public Runtime.
+Microsoft's Go implementation owns the TypeScript grammar and checker, but its direct Go packages remain internal/unstable. The native compiler already exposes the same functionality through an API process.
+
+This gives Dou the correct responsibility split today:
+
+```text
+Microsoft
+  TypeScript grammar / diagnostics / program information
+
+Dou
+  lowering / module evaluation / values / async / host APIs / execution
+```
+
+When the upstream Go API becomes directly embeddable, `internal/frontend` can switch from IPC to in-process calls without changing the runtime architecture.
+
+## Current compatibility status
+
+The compatibility target is complete support for the TypeScript version Dou declares. The target and current implementation are intentionally distinguished.
+
+The official frontend can already parse the full language. Dou's executable lowering still has known bootstrap-era gaps such as some import forms and runtime constructs. Those are tracked as lowering gaps and are not permanent language-policy restrictions.
+
+Semantic type-check rejection is also separate from syntax compatibility. Dou currently asks the official frontend for syntactic diagnostics; annotations do not automatically become runtime assertions.
+
+## Host surface
+
+```text
+dou
+├── args: string[]
+├── env
+│   └── get(name: string): string | undefined
+├── sleep(milliseconds: number): Promise<void>
+└── fs
+    ├── readText(path: string): Promise<string>
+    └── writeText(path: string, text: string): Promise<void>
+```
+
+The canonical declaration is `types/dou.d.ts`.
+
+## Architecture invariants
+
+Dou has no:
+
+```text
+JavaScript execution intermediate
+Goja / V8 / QuickJS
+Node runtime dependency
+engine selector
+JavaScript fallback
+CGO requirement
+```
+
+The Microsoft native TypeScript frontend is not an execution backend. It only understands the language and returns compiler information to Dou.
 
 ## Process authority
 
-A Dou program is a normal user program with the authority of the operating-system process that executes it, like a Go program.
+A Dou program has the authority of the OS process that executes it.
 
 ```text
 OS user / container / service account
@@ -125,186 +148,45 @@ OS user / container / service account
       TypeScript program
 ```
 
-Dou does not insert a sandbox, permission layer, capability grant system, or reduced-authority boundary between the process and the TypeScript program.
+Dou does not claim to safely execute untrusted TypeScript code. Use external isolation when reduced authority is required.
 
-If a native Dou API exposes an operation and the Dou process has OS authority to perform it, the TypeScript program may use that authority through the API.
+## Canonical documentation
 
-Dou does not claim to safely execute untrusted TypeScript code. External isolation is required when code should run with less authority than the launching process.
-
-## Runtime model
-
-```text
-                 Dou
-┌─────────────────────────────────┐
-│ TypeScript source               │
-│       ↓                         │
-│ native frontend / module model  │
-│       ↓                         │
-│ Dou executable instructions     │
-│       ↓                         │
-│ Dou runtime                     │
-│       ↕                         │
-│ Go host runtime                 │
-└─────────────────────────────────┘
-```
-
-The CLI follows the same direct architecture:
-
-```go
-program, err := module.Build(filename)
-if err != nil {
-    return err
-}
-return runtime.Run(program, stdout, args...)
-```
-
-Dou owns both language execution and the host boundary.
-
-## Native TypeScript
-
-TypeScript is the executable language of Dou, not source for JavaScript generation.
-
-Type annotations remain available to Dou, but the current runtime does not silently redefine TypeScript behavior or turn annotations into stronger runtime guarantees. Semantic type checking or optimization based on type information requires a later explicit design decision.
-
-## Native module model
-
-Dou supports explicit static local TypeScript modules:
-
-```ts
-import { value } from "./value.ts"
-import { value as local } from "./value.ts"
-import "./setup.ts"
-
-export const value = 42
-export function run() {}
-export class Service {}
-```
-
-The module contract is:
-
-```text
-explicit relative .ts imports
-static complete graph
-named runtime exports
-acyclic dependencies
-dependency-first initialization
-one initialization per resolved module
-complete validation before execution
-```
-
-Dou does not add Node resolution, CommonJS, `node_modules`, package metadata, default exports, dynamic import, top-level await, or bundling unless a later accepted milestone explicitly requires them.
-
-## Async and host execution
-
-TypeScript program state has one execution owner. Real host work may run concurrently through Go primitives and returns its completion to that owner.
-
-```text
-Dou execution owner
-       │
-       ├── values / frames
-       ├── Promise state
-       ├── microtasks
-       └── async continuations
-
-Go worker goroutine
-       │
-       ├── filesystem / timer work
-       └── post result
-                │
-                ▼
-         Dou execution owner
-```
-
-No goroutine executes TypeScript program state directly.
-
-## Text boundary
-
-The current public filesystem surface exposes UTF-8 text, not generic bytes.
-
-```text
-host file bytes
-  valid UTF-8   → TypeScript string
-  invalid UTF-8 → rejected asynchronous operation
-```
-
-Binary data is the next capability milestone.
-
-## Go underneath
-
-Go is both implementation language and design constraint:
-
-- direct standard-library primitives where sufficient;
-- explicit runtime ownership;
-- explicit host-work lifecycle;
-- goroutines for real concurrent host work;
-- mutexes only around concrete shared invariants;
-- errors for expected failures;
-- panic only for broken internal invariants;
-- interfaces only after real interchangeable behavior exists;
-- no CGO requirement;
-- no engine, filesystem, worker, scheduler, provider, or registry framework without a demonstrated need.
-
-The runtime currently has no external Go module dependencies.
-
-## Current boundaries
-
-Dou intentionally does not add capability merely because a neighboring runtime has it. The current architecture does not introduce:
-
-- binary filesystem APIs before M6;
-- HTTP/network APIs before their milestones;
-- Node compatibility or CommonJS;
-- package manager or package resolution;
-- bundling;
-- filesystem streams, handles, directory, watcher, or permissions frameworks;
-- top-level await;
-- workers;
-- engine abstraction;
-- frontend registry;
-- JIT/AOT/LLVM/Cranelift;
-- custom garbage collector;
-- full TypeScript semantic checker.
+- [`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) — how Dou is designed.
+- [`docs/THESIS.md`](docs/THESIS.md) — what Dou is and the TypeScript compatibility invariant.
+- [`docs/NATIVE-TYPESCRIPT-TRANSITION.md`](docs/NATIVE-TYPESCRIPT-TRANSITION.md) — JavaScript-runtime removal record.
+- [`docs/N6-NATIVE-RUNTIME-CUTOVER.md`](docs/N6-NATIVE-RUNTIME-CUTOVER.md) — N6 cutover record.
 
 ## Verify
+
+With `DOU_TYPESCRIPT_COMPILER` configured:
 
 ```bash
 go test ./...
 go test -race ./...
-CGO_ENABLED=0 go build ./cmd/dou
+CGO_ENABLED=0 go build -o dou ./cmd/dou
 ```
 
-CI rejects Goja/esbuild/tdewolff JavaScript-execution dependencies and runs self-contained module, async, filesystem, and invocation-context smoke tests against the compiled `dou` binary.
-
-## Design documents
-
-- [`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) — canonical design law.
-- [`docs/THESIS.md`](docs/THESIS.md) — canonical product/runtime thesis and roadmap.
-- [`docs/NATIVE-TYPESCRIPT-TRANSITION.md`](docs/NATIVE-TYPESCRIPT-TRANSITION.md) — completed native-core transition record.
-- [`docs/N6-NATIVE-RUNTIME-CUTOVER.md`](docs/N6-NATIVE-RUNTIME-CUTOVER.md) — N6 cutover record.
+CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, and runs module, async, top-level-await, filesystem and invocation-context smoke tests.
 
 ## Roadmap
 
 ```text
-M0-M5  current native runtime foundation       DONE
-M6     binary data through local I/O           NEXT
+N0-N6  native runtime correction              DONE
+TS     official frontend / compatibility      ACTIVE
+M6     binary data through local I/O
 M7     outbound HTTP/HTTPS
 M8     inbound HTTP and long-lived runtime
 M9     runtime hardening
 M10    Initial Public Runtime
- ↓
-Dou v0.1.0
 ```
 
 ## North star
 
-Eventually, Dou should feel small and unsurprising:
-
-```bash
-dou run main.ts
-dou test
-dou build main.ts
-dou fmt
+```text
+write TypeScript
+      ↓
+Dou runs TypeScript
 ```
-
-Those commands remain product direction, not all Initial Runtime requirements.
 
 **One runtime. One way.**
