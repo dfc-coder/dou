@@ -19,7 +19,9 @@ Dou
 Go
 ```
 
-Dou does not define JavaScript, a JavaScript engine, or generated JavaScript as part of its canonical execution model.
+JavaScript is not Dou's canonical execution representation, runtime dependency, or target. The existing Goja/esbuild path is bootstrap implementation being removed on `feat/native-typescript-core` while accepted behavior remains protected by tests.
+
+Dou favors simplicity, explicitness, composition, visible ownership, small APIs, and one obvious native path.
 
 ## Canonical documentation
 
@@ -36,62 +38,30 @@ code + tests
 ```
 
 [`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) governs **how** Dou is designed.  
-[`docs/THESIS.md`](docs/THESIS.md) governs **what** Dou is and where it is going.
+[`docs/THESIS.md`](docs/THESIS.md) governs **what** Dou is and the Initial Runtime target.  
+[`docs/NATIVE-TYPESCRIPT-TRANSITION.md`](docs/NATIVE-TYPESCRIPT-TRANSITION.md) tracks removal of the bootstrap JavaScript core.
 
-## Current state
+## Current status
 
-M0-M5 established the current product behavior:
+M0-M5 product behavior exists on the bootstrap path. Native replacement progress is:
 
 ```text
-M0  dou run and runtime core
-M1  local TypeScript module composition
-M2  asynchronous host execution
-M3  UTF-8 text filesystem I/O
-M4  TypeScript public program contract
-M5  program arguments and environment lookup
+N0  native-TypeScript invariant             DONE
+N1  native synchronous execution            DONE
+N2  native modules                          DONE
+N3  remaining runtime semantics             NEXT
+N4  native async                            PENDING
+N5  host parity / M0-M5 parity             PENDING
+N6  remove JavaScript dependencies          PENDING
 ```
 
-That behavior was bootstrapped with:
+The native N2 path now parses TypeScript imports/exports directly, builds and validates the module graph, executes dependency-first, initializes shared modules once, and supports the function and class-static-method behavior required by existing M1 examples. That path emits no JavaScript, parses no JavaScript AST, and invokes no JavaScript engine.
+
+The current public host surface remains deliberately small:
 
 ```text
-TypeScript
-   ↓
-esbuild
-   ↓
-JavaScript
-   ↓
-Goja
-```
-
-The clarified Dou thesis requires that bootstrap execution core to be removed.
-
-The transition target is:
-
-```text
-TypeScript source
-      ↓
-Dou native frontend
-      ↓
-Dou executable program
-      ↓
-Dou native runtime
-      ↓
-Go / operating system
-```
-
-The product is not being restarted. The CLI, module policy, host APIs, run lifecycle, process authority and end-to-end behavior remain the migration contract.
-
-See [`docs/NATIVE-TYPESCRIPT-TRANSITION.md`](docs/NATIVE-TYPESCRIPT-TRANSITION.md).
-
-## Native host surface
-
-The current public contract is:
-
-```text
-console.log(...values)
-
 dou
-├── args: string[]
+├── args
 ├── env
 │   └── get(name)
 ├── sleep(milliseconds)
@@ -100,9 +70,9 @@ dou
     └── writeText(path, text)
 ```
 
-The canonical TypeScript declaration is [`types/dou.d.ts`](types/dou.d.ts).
+The canonical TypeScript declaration is `types/dou.d.ts`.
 
-Example:
+### Current example
 
 ```ts
 async function main() {
@@ -114,21 +84,70 @@ async function main() {
 main()
 ```
 
-## Native module model
+Build and run:
 
-Dou keeps one explicit local module model:
-
-```ts
-import { value } from "./value.ts"
-import { value as local } from "./value.ts"
-import "./setup.ts"
-
-export const value = 42
-export function run() {}
-export class Service {}
+```bash
+go build ./cmd/dou
+./dou run main.ts
 ```
 
-The product rules remain:
+Until N5/N6 are complete, the CLI still uses the bootstrap execution core. The transition branch is intentionally not merge-ready before native M0-M5 parity exists.
+
+## Initial Runtime target
+
+> **Dou Initial Runtime: un ejecutable TypeScript autocontenido capaz de ejecutar programas locales compuestos, interactuar con el host, consumir servicios externos y mantener un servicio HTTP, conservando un único modelo de ejecución, una API nativa pequeña y la autoridad normal del proceso que lo ejecuta.**
+
+Feature work beyond M5 is frozen while the native core replaces the bootstrap execution path. After native M0-M5 parity, the functional roadmap resumes with binary I/O and networking capabilities.
+
+## Process authority
+
+A Dou program is a normal user program with the authority of the operating-system process that executes it, like a Go program.
+
+```text
+OS user / container / service account
+              ↓
+         Dou process
+              ↓
+      TypeScript program
+```
+
+Dou does not insert a sandbox, permission layer, capability grant system, or reduced-authority boundary between the process and the TypeScript program.
+
+If a native Dou API exposes an operation and the Dou process has OS authority to perform it, the TypeScript program may use that authority through the API.
+
+Dou does not claim to safely execute untrusted TypeScript code. External isolation is required when code should run with less authority than the launching process.
+
+## Canonical runtime model
+
+```text
+TypeScript source
+      ↓
+Dou native frontend
+      ↓
+Dou executable program
+      ↓
+Dou native runtime
+      ↓
+Go host capabilities
+      ↓
+OS
+```
+
+Canonical constraints:
+
+```text
+JavaScript execution representation   no
+JavaScript engine                     no
+Node runtime                          no
+CGO requirement                       no
+multiple selectable engines           no
+```
+
+During the transition branch only, the old bootstrap and native replacement coexist mechanically. There is no engine abstraction, engine factory, engine selector, or public dual-runtime mode.
+
+## Native module model
+
+Dou's module policy remains:
 
 ```text
 explicit relative .ts imports
@@ -140,106 +159,49 @@ one initialization per resolved module
 complete validation before execution
 ```
 
-Node resolution, CommonJS, `node_modules`, package search, default exports, dynamic import, top-level await and bundling are not part of the current native model.
-
-## Runtime ownership
-
-The canonical rule is no longer "one Goja owner". It is engine-independent:
-
-> **Dou program execution has explicit ownership; host work may run concurrently in Go and returns through the runtime boundary.**
+The native implementation now owns that policy directly from TypeScript syntax:
 
 ```text
-Dou execution owner
-       │
-       ├── program execution
-       ├── async continuations
-       └── runtime state
-
-Go worker goroutine
-       │
-       ├── filesystem / timer / network work
-       └── post result
-                │
-                ▼
-         Dou execution owner
+.ts files
+ ↓
+frontend.ParseNative
+ ↓
+TypeScript import/export declarations
+ ↓
+module.BuildNative
+ ↓
+NativeProgram
+ ↓
+RunNative
 ```
 
-Existing `Post`, `Ref`, `Unref`, run-state publication gating and worker lifecycle are retained only where they solve this native runtime problem.
+No generated JavaScript wrapper participates in that native path.
 
-## Process authority
-
-A Dou program has the authority of the operating-system process that launches it, like a Go program.
-
-```text
-OS user / container / service account
-              ↓
-         Dou process
-              ↓
-      TypeScript program
-```
-
-Dou does not currently insert a permission layer or sandbox between the process and the program.
-
-## Native-core transition
-
-Feature development pauses after the M5 bootstrap capability until the native runtime regains M0-M5 parity.
-
-Internal transition checkpoints:
-
-```text
-N0  canonical native-TypeScript invariant
-N1  native synchronous execution proof
-N2  native modules
-N3  native values / functions / runtime errors
-N4  native Promise / async / await
-N5  reconnect host APIs and regain M0-M5 parity
-N6  remove JavaScript execution dependencies
-```
-
-These are migration checkpoints, not public product milestones.
-
-The transition is complete only when:
-
-```text
-M0-M5 accepted behavior is green
-no generated JavaScript is required
-no JavaScript AST is required for execution
-no JavaScript engine is required
-Goja is removed
-esbuild is removed
-tdewolff JavaScript parser is removed
-CGO_ENABLED=0 go build ./cmd/dou succeeds
-```
-
-After that, the Initial Runtime roadmap resumes:
-
-```text
-M6   binary local I/O
-M7   outbound HTTP/HTTPS
-M8   inbound HTTP / long-lived runtime
-M9   runtime hardening
-M10  initial public runtime
-```
+Dou deliberately does not add Node resolution, CommonJS, `node_modules`, package metadata, default exports, dynamic import, top-level await, or bundling as part of this module model.
 
 ## Go underneath
 
 Go is both implementation language and design constraint:
 
-- standard-library primitives where sufficient;
-- direct ownership and lifecycle;
+- direct standard-library primitives where sufficient;
+- explicit execution ownership;
 - goroutines for real concurrent host work;
-- small concrete data structures;
+- mutexes only around concrete shared invariants;
 - errors for expected failures;
 - panic only for broken internal invariants;
 - interfaces only after real interchangeable behavior exists;
 - no CGO requirement;
-- no engine, backend, provider, scheduler or registry framework without a demonstrated need.
+- no engine, filesystem, worker, scheduler, provider, or registry framework without a demonstrated need.
+
+## Reference implementations
+
+Bento, Node, Deno, Bun, V8, Goja, QuickJS, and other runtimes or engines are useful reference material for mechanisms.
+
+Dou does not inherit their product architecture by default.
 
 > **Study mechanisms, not decisions.**
 
 ## Verify
-
-Current bootstrap tests remain the behavioral baseline while the native transition is in progress:
 
 ```bash
 go test ./...
@@ -247,11 +209,17 @@ go test -race ./...
 CGO_ENABLED=0 go build ./cmd/dou
 ```
 
-The transition branch must not merge until those accepted behaviors are restored on the native path and the JavaScript execution dependencies are removed.
+CI keeps the existing M0-M5 bootstrap smoke tests green while native replacement tests are added. At N6, CI will additionally reject the JavaScript execution dependencies themselves.
+
+## Design documents
+
+- [`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) — canonical design law.
+- [`docs/THESIS.md`](docs/THESIS.md) — canonical product/runtime thesis.
+- [`docs/NATIVE-TYPESCRIPT-TRANSITION.md`](docs/NATIVE-TYPESCRIPT-TRANSITION.md) — active bootstrap-removal plan.
 
 ## North star
 
-Eventually Dou should remain small and unsurprising:
+Eventually, Dou should feel small and unsurprising:
 
 ```bash
 dou run main.ts
@@ -259,5 +227,7 @@ dou test
 dou build main.ts
 dou fmt
 ```
+
+Those commands remain product direction, not all Initial Runtime requirements.
 
 **One runtime. One way.**
