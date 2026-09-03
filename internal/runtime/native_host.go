@@ -47,18 +47,21 @@ func (s *nativeHostRunState) close() {
 }
 
 type nativeHostRuntime struct {
-	mu      sync.Mutex
-	pending []nativeHostTask
-	wake    chan struct{}
-	refs    int
-	state   *nativeHostRunState
-	dou     NativeValue
+	mu               sync.Mutex
+	pending          []nativeHostTask
+	wake             chan struct{}
+	refs             int
+	state            *nativeHostRunState
+	dou              NativeValue
+	nextHTTPServerID int
+	httpServers      map[int]*nativeHTTPServer
 }
 
 func newNativeHostRuntime(args []string) *nativeHostRuntime {
 	host := &nativeHostRuntime{
-		wake:  make(chan struct{}, 1),
-		state: newNativeHostRunState(),
+		wake:        make(chan struct{}, 1),
+		state:       newNativeHostRunState(),
+		httpServers: make(map[int]*nativeHTTPServer),
 	}
 
 	argValues := make([]NativeValue, len(args))
@@ -80,6 +83,7 @@ func newNativeHostRuntime(args []string) *nativeHostRuntime {
 		"env":   env,
 		"sleep": nativeBuiltinValue("dou.sleep", NativeValue{}),
 		"fs":    fs,
+		"http":  nativeHTTPHostValue(),
 	}}
 	return host
 }
@@ -176,6 +180,9 @@ func (r *nativeRuntime) runUntilIdle() error {
 func (f *nativeFrame) callHostBuiltin(builtin *nativeBuiltin, args []NativeValue) (NativeValue, bool, error) {
 	if builtin == nil {
 		return NativeValue{}, false, nil
+	}
+	if value, handled, err := f.callHTTPHostBuiltin(builtin, args); handled {
+		return value, true, err
 	}
 
 	switch builtin.name {
