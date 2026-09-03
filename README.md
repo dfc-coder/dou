@@ -44,11 +44,12 @@ P0   Practical TypeScript Core           DONE
 M6   Binary Local I/O                    DONE
 M7   Outbound HTTP/HTTPS                 DONE
 M8   Inbound HTTP / long-lived runtime   DONE
+P1   Practical Web Core                  DONE
 ```
 
 The executable compatibility baseline lives in `internal/compatibility/typescript_test.go`. It distinguishes supported behavior from explicit compatibility gaps. Those gaps remain part of the TypeScript target and form a continuous backlog while capability work proceeds.
 
-P0 does not define a TypeScript subset. It adds the smallest reusable control-flow primitives needed for ordinary programs while the complete TypeScript compatibility target remains unchanged.
+P0 and P1 do not define TypeScript subsets. They add small reusable runtime capabilities needed for ordinary programs while the complete TypeScript compatibility target remains unchanged.
 
 ## Current execution capabilities
 
@@ -71,7 +72,10 @@ a native Promise implementation
 async / await
 top-level await
 async module evaluation
-Uint8Array byte storage needed by M6
+Uint8Array byte storage
+JSON.parse / JSON.stringify
+TextEncoder / TextDecoder (UTF-8)
+practical String routing methods
 dou.sleep
 dou.fs.readText / writeText
 dou.fs.readFile / writeFile
@@ -90,8 +94,6 @@ import { read } from "./reader.ts"
 console.log(await read("./input.txt"))
 ```
 
-A dependency that suspends during module evaluation completes before its importer is evaluated.
-
 Binary local I/O preserves arbitrary bytes without UTF-8 conversion:
 
 ```ts
@@ -100,9 +102,7 @@ console.log(data instanceof Uint8Array, data.length)
 await dou.fs.writeFile("./output.bin", data)
 ```
 
-`writeFile` snapshots the `Uint8Array` at invocation time before host work starts, so Go workers never read mutable runtime-owned byte storage concurrently.
-
-Outbound HTTP is binary-first and maps directly to Go `net/http` rather than emulating browser `fetch`:
+Outbound HTTP maps directly to Go `net/http` rather than emulating browser `fetch`:
 
 ```ts
 const response = await dou.http.request("https://example.com/data", {
@@ -114,7 +114,7 @@ const response = await dou.http.request("https://example.com/data", {
 console.log(response.status, response.body.length)
 ```
 
-A Dou program can also own a long-lived HTTP server:
+A Dou program can own a long-lived HTTP server:
 
 ```ts
 async function handle(request) {
@@ -127,21 +127,27 @@ async function handle(request) {
 const server = dou.http.serve("127.0.0.1:8080", handle)
 ```
 
-Go HTTP goroutines only move pure Go request/response data across the host boundary. TypeScript handlers execute on the Dou runtime owner. Async handlers are supported, and `await server.close()` performs graceful shutdown.
-
-Ordinary control flow runs through Dou-owned generic instructions rather than syntax-specific runtime opcodes:
+P1 makes that HTTP surface usable for ordinary JSON APIs:
 
 ```ts
-let total = 0
+const decoder = new TextDecoder()
 
-for (let i = 0; i < 6; i++) {
-  if (i === 2) continue
-  if (i === 5) break
-  total = total + i
+async function handle(request) {
+  if (request.method === "POST" && request.url === "/users") {
+    const input = JSON.parse(decoder.decode(request.body))
+
+    return {
+      status: 201,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: 1, name: input.name }),
+    }
+  }
+
+  return { status: 404, body: "not found" }
 }
-
-console.log(total)
 ```
+
+P1 has an executable create/read/update/delete acceptance test using the real `dou.http.request` and `dou.http.serve` paths.
 
 ## Native TypeScript frontend
 
@@ -190,7 +196,9 @@ The official frontend parses the declared TypeScript language version. Dou's cur
 
 Those are measured implementation gaps, not permanent exclusions.
 
-M6's `Uint8Array` implementation is the minimum standard byte-container behavior required for binary local I/O; broader TypedArray/ArrayBuffer behavior remains part of the TypeScript/ECMAScript compatibility backlog rather than a deliberate exclusion.
+M6's `Uint8Array` implementation is the minimum standard byte-container behavior required for binary local I/O; broader TypedArray/ArrayBuffer behavior remains part of the TypeScript/ECMAScript compatibility backlog.
+
+P1 implements the practical JSON, UTF-8 and String behavior required for ordinary APIs. Full standard-library edge semantics such as JSON reviver/replacer/spacing, exact observable property ordering, the complete String surface, RegExp split behavior, streaming TextDecoder and non-UTF-8 encodings remain compatibility work rather than intentional exclusions.
 
 Semantic type-check rejection is separate from syntax compatibility. Dou currently asks the official frontend for syntactic diagnostics; annotations do not automatically become runtime assertions.
 
@@ -212,7 +220,7 @@ dou
     └── serve(address, handler): Server
 ```
 
-`Server` exposes the actual bound `address` and `close(): Promise<void>`. The canonical declaration is `types/dou.d.ts`.
+The practical standard runtime surface also includes `JSON`, UTF-8 `TextEncoder`/`TextDecoder`, and the P1 String methods declared in `types/dou.d.ts`.
 
 ## Architecture invariants
 
@@ -240,7 +248,7 @@ OS user / container / service account
       TypeScript program
 ```
 
-That now includes outbound network access and the ability to bind listening addresses allowed to the process. Dou does not claim to safely execute untrusted TypeScript code. Use external isolation when reduced authority is required.
+That includes filesystem and network authority allowed to the process. Dou does not claim to safely execute untrusted TypeScript code. Use external isolation when reduced authority is required.
 
 ## Canonical documentation
 
@@ -248,14 +256,13 @@ That now includes outbound network access and the ability to bind listening addr
 - [`docs/THESIS.md`](docs/THESIS.md) — what Dou is and the TypeScript compatibility invariant.
 - [`docs/TYPESCRIPT-FRONTEND.md`](docs/TYPESCRIPT-FRONTEND.md) — completed TS1-TS4 frontend stabilization track.
 - [`docs/PRACTICAL-TYPESCRIPT-CORE.md`](docs/PRACTICAL-TYPESCRIPT-CORE.md) — P0 control-flow increment and its boundaries.
+- [`docs/PRACTICAL-WEB-CORE.md`](docs/PRACTICAL-WEB-CORE.md) — P1 JSON, UTF-8, routing and CRUD acceptance.
 - [`docs/milestones/M6/BDD.md`](docs/milestones/M6/BDD.md) — M6 binary local I/O behavior.
 - [`docs/milestones/M6/SDD.md`](docs/milestones/M6/SDD.md) — M6 ownership and implementation design.
 - [`docs/milestones/M7/BDD.md`](docs/milestones/M7/BDD.md) — M7 outbound HTTP behavior.
 - [`docs/milestones/M7/SDD.md`](docs/milestones/M7/SDD.md) — M7 HTTP client ownership and lifecycle design.
 - [`docs/milestones/M8/BDD.md`](docs/milestones/M8/BDD.md) — M8 inbound HTTP behavior.
 - [`docs/milestones/M8/SDD.md`](docs/milestones/M8/SDD.md) — M8 server ownership and long-lived runtime design.
-- [`docs/NATIVE-TYPESCRIPT-TRANSITION.md`](docs/NATIVE-TYPESCRIPT-TRANSITION.md) — JavaScript-runtime removal record.
-- [`docs/N6-NATIVE-RUNTIME-CUTOVER.md`](docs/N6-NATIVE-RUNTIME-CUTOVER.md) — N6 cutover record.
 
 ## Verify
 
@@ -263,12 +270,13 @@ With `DOU_TYPESCRIPT_COMPILER` configured:
 
 ```bash
 go test ./...
+go test ./internal/runtime -run 'TestNative(PracticalWebCore|TextDecoder)' -v
 go test ./internal/compatibility -run TestTypeScriptCompatibilityBaseline -v
 go test -race ./...
 CGO_ENABLED=0 go build -o dou ./cmd/dou
 ```
 
-CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, guards against a hand-written frontend parser, runs the compatibility baseline and executes module, async, top-level-await, text-file, binary-file, local HTTP client/server and invocation-context smoke tests.
+CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, guards against a hand-written frontend parser, runs the compatibility baseline and executes module, async, top-level-await, filesystem and HTTP regression tests. P1's full CRUD acceptance runs inside `go test ./...`.
 
 ## Roadmap
 
@@ -279,6 +287,7 @@ P0     Practical TypeScript Core              DONE
 M6     binary data through local I/O          DONE
 M7     outbound HTTP/HTTPS                    DONE
 M8     inbound HTTP and long-lived runtime    DONE
+P1     Practical Web Core                     DONE
 M9     runtime hardening                      NEXT
 M10    Initial Public Runtime
 ```
