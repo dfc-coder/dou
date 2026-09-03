@@ -56,6 +56,56 @@ func TestB2ShapesAreSharedAcrossEquivalentObjects(t *testing.T) {
 	}
 }
 
+func TestB2ObjectSlotsUseFourByteValues(t *testing.T) {
+	object := newNativeObjectOrdered(
+		[]string{"id", "name", "active"},
+		[]NativeValue{
+			{Kind: NativeNumber, Number: 1},
+			{Kind: NativeString, String: "Ada"},
+			{Kind: NativeBoolean, Boolean: true},
+		},
+	)
+	if got := unsafe.Sizeof(object.slots[0]); got != 4 {
+		t.Fatalf("object slot size = %d, want 4", got)
+	}
+	if object.slots[0].tag() != compactTagSmallInt {
+		t.Fatalf("id tag = %d, want small integer", object.slots[0].tag())
+	}
+	if object.slots[2] != compactSpecialValue(compactSpecialTrue) {
+		t.Fatalf("active = %#x, want inline true", object.slots[2])
+	}
+}
+
+func TestB2ObjectStableBoxedWritesReuseStorage(t *testing.T) {
+	object := newNativeObjectOrdered(
+		[]string{"name"},
+		[]NativeValue{{Kind: NativeString, String: "Ada"}},
+	)
+	if object.heap == nil || len(object.heap.boxes) != 1 {
+		t.Fatalf("initial compact heap = %#v", object.heap)
+	}
+	for i := 0; i < 1000; i++ {
+		object.set("name", NativeValue{Kind: NativeString, String: "Grace"})
+	}
+	if got := len(object.heap.boxes); got != 1 {
+		t.Fatalf("stable property writes grew compact heap to %d boxes, want 1", got)
+	}
+	name, ok := object.get("name")
+	if !ok || name.String != "Grace" {
+		t.Fatalf("name = %#v, %v", name, ok)
+	}
+}
+
+func TestB2SmallShapeSlotLookup(t *testing.T) {
+	shape := nativeShapeFor([]string{"id", "name", "active"})
+	if slot, ok := shape.slot("name"); !ok || slot != 1 {
+		t.Fatalf("shape.slot(name) = %d, %v; want 1, true", slot, ok)
+	}
+	if _, ok := shape.slot("missing"); ok {
+		t.Fatal("shape.slot(missing) unexpectedly succeeded")
+	}
+}
+
 func TestB2ValueSizeReport(t *testing.T) {
 	nativeSize := unsafe.Sizeof(NativeValue{})
 	compactSize := unsafe.Sizeof(Value(0))
