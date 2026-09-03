@@ -23,6 +23,17 @@ jobs:
             gofmt -d $files
             exit 1
           fi
+      - name: Native TypeScript dependency guard
+        run: |
+          forbidden='github.com/(dop251/goja|evanw/esbuild|tdewolff/parse)'
+          if grep -Eq "$forbidden" go.mod; then
+            echo "forbidden JavaScript execution dependency found in go.mod"
+            exit 1
+          fi
+          if grep -R -nE --include='*.go' "$forbidden" cmd internal; then
+            echo "forbidden JavaScript execution dependency imported by Go source"
+            exit 1
+          fi
       - name: Test
         run: go test ./...
       - name: Race detector
