@@ -48,7 +48,7 @@ interface String {
 }
 
 declare var JSON: {
-  parse(text: string): any
+  parse(text: string): unknown
   stringify(value: unknown): string | undefined
 }
 
