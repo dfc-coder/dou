@@ -11,13 +11,13 @@
 
 Dou is a **TypeScript-native runtime written in Go**.
 
-TypeScript is Dou's executable language. It is not a source format that Dou canonically translates to JavaScript for execution.
+TypeScript is Dou's executable language. It is not a source format that Dou translates to JavaScript for execution.
 
 The founding question is:
 
 > What would a TypeScript runtime look like if it were designed with Go's philosophy from the beginning?
 
-The canonical execution model is:
+The canonical and implemented execution model is:
 
 ```text
 TypeScript source
@@ -31,7 +31,7 @@ Dou runtime
 Go / operating system
 ```
 
-The canonical execution model does **not** contain:
+The execution model does **not** contain:
 
 ```text
 JavaScript output
@@ -43,8 +43,6 @@ QuickJS
 Node.js
 another JavaScript engine or runtime
 ```
-
-Dou may study those systems and may temporarily use implementation dependencies while bootstrapping a capability, but a temporary dependency must not become Dou's architecture.
 
 > **Study mechanisms, not decisions.**
 
@@ -64,7 +62,7 @@ For Dou, TypeScript-native means:
 
 TypeScript syntax and observable behavior remain the user contract.
 
-Dou must not silently create a new language by treating TypeScript annotations as stronger runtime guarantees than the accepted Dou contract provides. In particular, until a milestone explicitly introduces semantic type checking or runtime type guarantees, annotations may inform parsing and analysis but do not by themselves change observable program behavior.
+Dou must not silently create a new language by treating TypeScript annotations as stronger runtime guarantees than the accepted Dou contract provides. Until a milestone explicitly introduces semantic type checking or runtime type guarantees, annotations may inform parsing and analysis but do not by themselves change observable program behavior.
 
 Example:
 
@@ -72,7 +70,7 @@ Example:
 const age: number = "hello"
 ```
 
-If the accepted Dou contract for a milestone does not promise semantic type checking, the native runtime must not reject that program merely because a JavaScript engine previously erased the annotation. Changing that behavior requires an explicit product decision, not an optimization.
+If the accepted Dou contract does not promise semantic type checking, the runtime must not reject that program solely because of the annotation. Changing that behavior requires an explicit product decision, not an optimization.
 
 ## 3. Go underneath
 
@@ -95,7 +93,7 @@ The native runtime should remain understandable to a Go developer without first 
 
 ## 4. Canonical architecture
 
-The target architecture is deliberately small:
+The architecture is deliberately small:
 
 ```text
 cmd/dou
@@ -122,9 +120,7 @@ runtime.Run
 Go standard library / OS
 ```
 
-The implementation may evolve, but these responsibilities must remain explicit.
-
-Dou does not introduce an engine framework. There is one runtime implementation.
+There is one runtime implementation. Dou does not introduce an engine framework.
 
 Rejected by default:
 
@@ -138,8 +134,6 @@ NativeEngineAdapter
 multiple selectable execution backends
 ```
 
-A bootstrap implementation and its replacement may coexist temporarily on a transition branch, but coexistence is migration state, not product architecture.
-
 ## 5. Frontend and executable representation
 
 The native frontend owns TypeScript syntax required by the accepted Dou contract.
@@ -148,7 +142,7 @@ The frontend does not need to implement all TypeScript syntax before Dou can mak
 
 The executable representation exists because the runtime needs a stable form it can execute and suspend/resume. It is a Dou implementation detail, not JavaScript.
 
-The first representation should remain small and concrete. More compiler layers are introduced only when current behavior requires them.
+The first representation remains small and concrete. More compiler layers are introduced only when current behavior requires them.
 
 Dou does not create speculative packages for:
 
@@ -166,13 +160,7 @@ A JIT or native code generator requires measured evidence after the native inter
 
 ## 6. Runtime ownership and concurrency
 
-The old bootstrap implementation required a single Goja owner because `goja.Runtime` is not goroutine-safe. That engine-specific reason is not canonical.
-
-The useful, engine-independent rule is:
-
-> **Program execution has explicit ownership; host work may run concurrently in Go and must return results through the runtime boundary.**
-
-Conceptually:
+Program execution has explicit ownership; host work may run concurrently in Go and must return results through the runtime boundary.
 
 ```text
 Dou execution owner
@@ -190,7 +178,7 @@ Go worker goroutine
          Dou execution owner
 ```
 
-The existing `Post`, `Ref`, `Unref`, run-state publication gate, worker lifecycle and cancellation mechanisms are retained only where they solve this engine-independent problem.
+The bootstrap implementation once required a single Goja owner because that engine was not goroutine-safe. That engine-specific reason is historical. The retained rule is the simpler engine-independent ownership model above.
 
 ## 7. Async semantics
 
@@ -207,13 +195,11 @@ That includes, as required by accepted behavior:
 - unhandled rejection behavior;
 - propagation of runtime failures.
 
-These semantics may no longer be delegated to a JavaScript engine in the canonical runtime.
-
-The implementation must remain no larger than the accepted Dou contract requires.
+These semantics are implemented by Dou and are not delegated to a JavaScript engine.
 
 ## 8. Native host surface
 
-The M0-M5 bootstrap work established a useful public surface that remains part of the migration contract:
+The current public surface is:
 
 ```text
 console.log(...values)
@@ -230,7 +216,7 @@ dou
 
 The canonical declaration remains `types/dou.d.ts`.
 
-Host implementations should continue to use direct Go mechanisms where they already solve the problem:
+Host implementations use direct Go mechanisms:
 
 ```text
 sleep              → time.Timer
@@ -239,11 +225,9 @@ text read           → os.ReadFile + UTF-8 validation
 text write          → os.WriteFile
 ```
 
-Only the JavaScript-engine boundary around those operations is replaced.
-
 ## 9. Native module model
 
-Dou keeps its existing product decisions unless explicitly changed:
+Dou's module contract is:
 
 ```text
 explicit relative .ts imports
@@ -255,37 +239,33 @@ one initialization per resolved module
 complete validation before execution
 ```
 
-The graph algorithm, path identity and validation policy are Dou behavior, not JavaScript-engine behavior.
+The graph algorithm, path identity and validation policy are Dou behavior.
 
-## 10. Native transition state
+## 10. Native correction — complete
 
-The bootstrap correction is bounded and explicit:
+The bounded architectural correction is complete:
 
 ```text
 N0  canonical native-TypeScript invariant     DONE
 N1  native synchronous execution              DONE
 N2  native modules                            DONE
 N3  native runtime semantics                  DONE
-N4  native async                              NEXT
-N5  native host parity / M0-M5 parity         PENDING
-N6  remove JavaScript dependencies            PENDING
+N4  native async                              DONE
+N5  native host parity / M0-M5 parity         DONE
+N6  remove JavaScript dependencies            DONE
 ```
 
-N3 establishes Dou-owned synchronous runtime semantics for the accepted transition contract: primitive/operator behavior, arrays and ordinary objects, property/index access and mutation, functions, lexical closures, arrow functions, template strings, class static methods, and synchronous `Error` / `TypeError` / `RangeError` throw/catch behavior.
+N6 removed the bootstrap TypeScript→JavaScript transform, JavaScript AST/module-wrapper path, Goja runtime bridge, and all direct Go module dependencies associated with JavaScript execution. CI prevents those dependencies from returning.
 
-N4 is the next architectural checkpoint because async continuations are the remaining language-runtime capability still delegated to Goja in accepted M0-M5 behavior.
+The N-series is a completed architectural correction, not a second product roadmap.
 
 ## 11. Capability roadmap
 
-The capability roadmap resumes only after native M0-M5 parity and JavaScript-dependency removal.
+Capability work resumes from the corrected native foundation:
 
 ```text
-M0-M5  accepted bootstrap product behavior    DONE
-N0-N3  native synchronous correction          DONE
-N4     native async                            NEXT
-N5     host parity
-N6     remove JavaScript dependencies
-M6     binary data through local I/O
+M0-M5  native runtime foundation              DONE
+M6     binary data through local I/O          NEXT
 M7     outbound HTTP/HTTPS
 M8     inbound HTTP and long-lived runtime
 M9     runtime hardening
@@ -293,8 +273,6 @@ M10    Initial Public Runtime
  ↓
 Dou v0.1.0
 ```
-
-The N-series is not a second product roadmap. It is a bounded architectural correction required before the capability roadmap continues.
 
 ## 12. Deliberately not architecture
 
@@ -321,9 +299,17 @@ full TypeScript semantic checker
 
 Mechanisms from other runtimes and engines may be studied, but they do not define Dou's architecture.
 
-## 13. North star
+## 13. Dependency posture
 
-Dou should eventually feel like a small, direct TypeScript runtime rather than a JavaScript environment wrapped in another product model.
+The current runtime has no external Go module dependencies.
+
+That is not a permanent prohibition on dependencies. A future dependency must remove more complexity than it adds, have a responsibility compatible with the native-TypeScript invariant, and must not become Dou's conceptual architecture accidentally.
+
+CI explicitly rejects reintroduction of the previous JavaScript-execution dependency families.
+
+## 14. North star
+
+Dou should feel like a small, direct TypeScript runtime rather than a JavaScript environment wrapped in another product model.
 
 ```bash
 dou run main.ts
