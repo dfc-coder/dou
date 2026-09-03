@@ -17,15 +17,19 @@ const (
 )
 
 // Build reads, validates, resolves, and compiles the complete TypeScript program.
-// Microsoft's native TypeScript compiler is the syntax authority; Dou then lowers
-// the accepted program into its own executable representation without JavaScript emit.
+// Microsoft's native TypeScript compiler is the syntax authority and supplies
+// the AST consumed by Dou lowering. No JavaScript emit or Dou TypeScript parser
+// participates in the production build path.
 func Build(entry string) (NativeProgram, error) {
 	if err := frontend.ValidateTypeScriptProgram(entry); err != nil {
 		return NativeProgram{}, err
 	}
-	program, err := BuildNativeChecked(entry)
+	program, err := BuildTypeScript(entry)
 	if err != nil {
-		return NativeProgram{}, fmt.Errorf("dou native lowering: %w", err)
+		return NativeProgram{}, fmt.Errorf("dou TypeScript lowering: %w", err)
+	}
+	if err := ValidateNativeContract(program); err != nil {
+		return NativeProgram{}, err
 	}
 	return program, nil
 }
