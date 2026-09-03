@@ -44,11 +44,14 @@ const (
 	typeScriptASTHeaderSize      = 44
 	typeScriptASTNodeSize        = 28
 
-	typeScriptHeaderStringOffsets = 24
-	typeScriptHeaderStringData    = 28
-	typeScriptHeaderExtendedData  = 32
-	typeScriptHeaderStructured    = 36
-	typeScriptHeaderNodes         = 40
+	// The pinned Microsoft encoder stores ProtocolVersion in the high byte of
+	// HeaderOffsetMetadata. Its own decoder reads HeaderOffsetMetadata+3.
+	typeScriptHeaderProtocolVersion = 3
+	typeScriptHeaderStringOffsets    = 24
+	typeScriptHeaderStringData       = 28
+	typeScriptHeaderExtendedData     = 32
+	typeScriptHeaderStructured       = 36
+	typeScriptHeaderNodes            = 40
 
 	typeScriptNodeKind   = 0
 	typeScriptNodePos    = 4
@@ -173,10 +176,11 @@ func decodeTypeScriptSourceFile(data []byte) (*TypeScriptSourceFile, error) {
 	if len(data) < typeScriptASTHeaderSize {
 		return nil, fmt.Errorf("typescript frontend: SourceFile AST header is truncated: %d bytes", len(data))
 	}
-	if data[0] != typeScriptASTProtocolVersion {
+	version := data[typeScriptHeaderProtocolVersion]
+	if version != typeScriptASTProtocolVersion {
 		return nil, fmt.Errorf(
 			"typescript frontend: unsupported SourceFile AST protocol %d; pinned frontend expects %d",
-			data[0],
+			version,
 			typeScriptASTProtocolVersion,
 		)
 	}
