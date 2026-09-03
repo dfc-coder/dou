@@ -174,6 +174,100 @@ main()
 	}
 }
 
+func TestNativeBinaryFileRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "payload.bin")
+	quoted := strconv.Quote(path)
+	program := compileNativeHostTest(t, `
+async function main() {
+  const source = new Uint8Array([0, 1, 127, 255])
+  console.log(source instanceof Uint8Array, source.length, source.byteLength, source[0], source[3])
+  await dou.fs.writeFile(`+quoted+`, source)
+  const loaded = await dou.fs.readFile(`+quoted+`)
+  console.log(loaded instanceof Uint8Array, loaded.length, loaded[0], loaded[1], loaded[2], loaded[3])
+  loaded[1] = 300
+  console.log(loaded[1])
+}
+main()
+`)
+
+	var stdout bytes.Buffer
+	if err := RunNative(program, &stdout); err != nil {
+		t.Fatalf("RunNative() error = %v", err)
+	}
+	if got := stdout.String(); got != "true 4 4 0 255\ntrue 4 0 1 127 255\n44\n" {
+		t.Fatalf("stdout = %q", got)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if !bytes.Equal(data, []byte{0, 1, 127, 255}) {
+		t.Fatalf("file = %v", data)
+	}
+}
+
+func TestNativeWriteFileSnapshotsRuntimeBytes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot.bin")
+	program := compileNativeHostTest(t, `
+async function main() {
+  const source = new Uint8Array([1, 2, 3])
+  const pending = dou.fs.writeFile(`+strconv.Quote(path)+`, source)
+  source[0] = 9
+  await pending
+  const loaded = await dou.fs.readFile(`+strconv.Quote(path)+`)
+  console.log(loaded[0], source[0])
+}
+main()
+`)
+
+	var stdout bytes.Buffer
+	if err := RunNative(program, &stdout); err != nil {
+		t.Fatalf("RunNative() error = %v", err)
+	}
+	if got := stdout.String(); got != "1 9\n" {
+		t.Fatalf("stdout = %q", got)
+	}
+}
+
+func TestNativeReadFileAcceptsArbitraryBinary(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "invalid-utf8.bin")
+	if err := os.WriteFile(path, []byte{0xff, 0x00, 0x80}, 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	program := compileNativeHostTest(t, `
+async function main() {
+  const data = await dou.fs.readFile(`+strconv.Quote(path)+`)
+  console.log(data.length, data[0], data[1], data[2])
+}
+main()
+`)
+
+	var stdout bytes.Buffer
+	if err := RunNative(program, &stdout); err != nil {
+		t.Fatalf("RunNative() error = %v", err)
+	}
+	if got := stdout.String(); got != "3 255 0 128\n" {
+		t.Fatalf("stdout = %q", got)
+	}
+}
+
+func TestNativeUint8ArrayConstruction(t *testing.T) {
+	program := compileNativeHostTest(t, `
+const values = new Uint8Array([257, -1, NaN, Infinity])
+const zeros = new Uint8Array(3)
+console.log(values.length, values[0], values[1], values[2], values[3])
+console.log(zeros.length, zeros[0], zeros[2])
+`)
+
+	var stdout bytes.Buffer
+	if err := RunNative(program, &stdout); err != nil {
+		t.Fatalf("RunNative() error = %v", err)
+	}
+	if got := stdout.String(); got != "4 1 255 0 0\n3 0 0\n" {
+		t.Fatalf("stdout = %q", got)
+	}
+}
+
 func TestNativeReadTextRejectsInvalidUTF8(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "invalid.txt")
 	if err := os.WriteFile(path, []byte{0xff}, 0o600); err != nil {
@@ -211,13 +305,23 @@ try {
 } catch (err) {
   console.log(err.name)
 }
+try {
+  dou.fs.readFile(42)
+} catch (err) {
+  console.log(err.name)
+}
+try {
+  dou.fs.writeFile("x", [1, 2, 3])
+} catch (err) {
+  console.log(err.name)
+}
 `)
 
 	var stdout bytes.Buffer
 	if err := RunNative(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
-	if got := stdout.String(); got != "TypeError\nTypeError\n" {
+	if got := stdout.String(); got != "TypeError\nTypeError\nTypeError\nTypeError\n" {
 		t.Fatalf("stdout = %q", got)
 	}
 }
