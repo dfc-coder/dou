@@ -11,11 +11,7 @@
 
 Dou is a **TypeScript-native runtime written in Go**.
 
-TypeScript is Dou's executable language. It is not a source format that Dou translates to JavaScript for execution.
-
-The founding question is:
-
-> What would a TypeScript runtime look like if it were designed with Go's philosophy from the beginning?
+TypeScript is Dou's executable language. It is not a source format translated to JavaScript for execution.
 
 The canonical execution model is:
 
@@ -24,27 +20,18 @@ TypeScript source
       ↓
 Microsoft native TypeScript frontend
       ↓
-Dou frontend bridge / lowering
+official SourceFile / Program AST
       ↓
-Dou executable program
+Dou lowering
+      ↓
+Dou executable representation
       ↓
 Dou runtime
       ↓
 Go / operating system
 ```
 
-The execution model does **not** contain:
-
-```text
-JavaScript output
-JavaScript as an intermediate execution representation
-JavaScript AST as the runtime program model
-Goja
-V8
-QuickJS
-Node.js
-another JavaScript engine or runtime
-```
+The execution model does **not** contain JavaScript output, JavaScript as an intermediate execution representation, a JavaScript AST runtime model, Goja, V8, QuickJS, Node.js or another JavaScript engine/runtime.
 
 > **Study mechanisms, not decisions.**
 
@@ -52,11 +39,9 @@ another JavaScript engine or runtime
 
 TypeScript is the language contract. Dou does not define a deliberate TypeScript subset.
 
-The rule is:
-
 > **Every construct that is valid in the TypeScript language version declared by Dou belongs to Dou's compatibility target. An unsupported valid TypeScript construct is an implementation gap, not an intentional language restriction.**
 
-That includes type syntax such as generics, unions, intersections, mapped types, conditional types, template-literal types, indexed access types and future syntax in the declared TypeScript version. It also includes runtime syntax such as top-level await when TypeScript permits it.
+That includes type syntax such as generics, unions, intersections, mapped types, conditional types, template-literal types and indexed access types. It also includes runtime syntax such as top-level await where TypeScript permits it.
 
 Compatibility has three distinct layers:
 
@@ -68,19 +53,56 @@ type-system / semantic information
 runtime semantics
 ```
 
-The official TypeScript frontend owns TypeScript grammar and diagnostics. Dou owns lowering and execution.
+Microsoft TypeScript owns grammar, official AST/program information and diagnostics. Dou owns lowering and execution.
 
-Tests measure how much of the target Dou currently implements. Tests do not decide which TypeScript features belong to the language.
+Tests measure how much of the compatibility target Dou currently implements. Tests do not decide which TypeScript features belong to the language.
 
-Dou pins the Microsoft native TypeScript frontend to a known revision and upgrades it deliberately through compatibility tests. During the current transition the pinned revision is recorded in `internal/frontend/typescript_api.go`.
+Dou pins the Microsoft native TypeScript frontend to a known revision and upgrades it deliberately through compatibility tests.
 
-## 3. What TypeScript-native means
+## 3. Frontend ownership
+
+The hand-written bootstrap parser was useful only to prove the architectural invariant:
+
+```text
+TypeScript → Dou → Go
+```
+
+It is no longer part of the frontend architecture.
+
+The stable frontend is:
+
+```text
+TypeScript
+  ↓
+Microsoft native TypeScript API
+  ↓
+Microsoft official AST / Program information
+  ↓
+Dou lowering
+  ↓
+Dou executable representation
+```
+
+Dou does not lex or parse TypeScript source a second time.
+
+The completed frontend track is:
+
+```text
+TS1  Official AST bridge                 DONE
+TS2  Official AST lowering               DONE
+TS3  Delete bootstrap parser             DONE
+TS4  TypeScript compatibility baseline   DONE
+```
+
+The executable TS4 baseline is maintained continuously as TypeScript compatibility work proceeds. Known gaps are backlog items, not language-policy exclusions.
+
+## 4. What TypeScript-native means
 
 For Dou, TypeScript-native means:
 
 - `.ts` is the program format;
 - Microsoft's native TypeScript frontend parses TypeScript directly;
-- Dou consumes TypeScript program information without JavaScript emit;
+- Dou consumes official TypeScript program information without JavaScript emit;
 - Dou creates its own executable representation;
 - Dou executes that representation itself;
 - no generated JavaScript is required for execution;
@@ -88,35 +110,25 @@ For Dou, TypeScript-native means:
 - Node.js is not part of the execution path;
 - the TypeScript frontend is native code, not a JavaScript compatibility layer.
 
-The frontend process and the runtime have different responsibilities:
-
-```text
-Microsoft native TypeScript frontend
-  grammar / program / diagnostics / type information
-
-Dou
-  lowering / modules / values / async / host APIs / execution
-```
-
 The current development integration uses Microsoft's native compiler API over JSON-RPC. This is an implementation boundary, not a second runtime. The frontend never executes the user's program and Dou never requests JavaScript emit.
 
-The Initial Public Runtime still targets simple distribution. If the upstream Go API becomes directly embeddable, Dou may replace IPC with in-process calls without changing the runtime architecture. Packaging the pinned native frontend with Dou is also compatible with this thesis.
+When the upstream Go API becomes directly embeddable, `internal/frontend` may switch from IPC to in-process calls without changing the runtime architecture.
 
-## 4. Type checking is separate from parsing
+## 5. Type checking is separate from parsing
 
-TypeScript syntax and observable behavior remain the user contract.
+TypeScript syntax and observable runtime behavior remain the user contract.
 
-Dou must not silently create a new language by treating TypeScript annotations as stronger runtime guarantees than the accepted runtime contract provides. The official frontend may expose semantic type information, but using that information to reject execution or change runtime behavior is a separate product decision.
+Dou must not silently create a new language by treating TypeScript annotations as stronger runtime guarantees than the accepted runtime contract provides.
 
-Example:
+For example:
 
 ```ts
 const age: number = "hello"
 ```
 
-The current runtime does not promise semantic type-check rejection. Dou currently asks the official frontend for syntactic diagnostics and uses type syntax as language structure, while runtime semantics remain Dou-owned.
+The current runtime does not promise semantic type-check rejection. Dou currently requires syntactically valid TypeScript and uses the official AST for lowering; semantic type-check policy is a separate product decision.
 
-## 5. Go underneath
+## 6. Go underneath
 
 Go is both Dou's implementation language and a design constraint.
 
@@ -135,7 +147,7 @@ Dou favors:
 
 The native runtime should remain understandable to a Go developer without first learning a private framework.
 
-## 6. Canonical architecture
+## 7. Canonical architecture
 
 ```text
 cmd/dou
@@ -143,20 +155,20 @@ cmd/dou
    ▼
 module.Build
    │
-   ├── ask Microsoft native TypeScript for program syntax validity
-   ├── read reachable TypeScript program structure
-   ├── resolve dependencies
-   ├── lower executable constructs
-   └── produce executable Dou modules
+   ├── Microsoft TypeScript syntactic diagnostics
+   ├── official SourceFile AST loading
+   ├── dependency resolution
+   ├── Dou runtime lowering
+   └── executable Dou modules
    │
    ▼
 runtime.Run
    │
-   ├── execute Dou values / frames / instructions
-   ├── evaluate synchronous and async modules
-   ├── own Promise / await continuations
-   ├── own run lifecycle
-   └── call native host capabilities
+   ├── values / frames / instructions
+   ├── synchronous and async module evaluation
+   ├── Promise / await continuations
+   ├── run lifecycle
+   └── native host capabilities
    │
    ▼
 Go standard library / OS
@@ -175,41 +187,17 @@ JavaScript fallback
 multiple selectable execution backends
 ```
 
-## 7. Frontend transition
+## 8. Executable representation
 
-The hand-written Dou parser proved the architectural invariant `TypeScript → Dou → Go`; it is not the long-term owner of the TypeScript grammar.
+Dou's semantic/executable representation exists because the runtime needs a stable form it can execute, suspend and resume.
 
-The migration direction is:
+It is not a second TypeScript syntax tree and is not JavaScript.
 
-```text
-CURRENT TRANSITION
-TypeScript
-  ↓
-Microsoft native TypeScript API  ← syntax authority
-  ↓
-Dou transitional lowering parser
-  ↓
-Dou executable representation
+Type-only constructs may disappear during lowering when they have no runtime meaning. Runtime constructs are lowered to Dou-owned instructions and values.
 
-TARGET
-TypeScript
-  ↓
-Microsoft native TypeScript API
-  ↓
-Microsoft AST / program information
-  ↓
-Dou lowering
-  ↓
-Dou executable representation
-```
+## 9. Runtime ownership and concurrency
 
-No new product restriction should be added merely because the transitional lowering parser lacks a TypeScript construct. Such cases are tracked as lowering gaps and removed as the official AST bridge replaces the bootstrap parser.
-
-The executable representation exists because the runtime needs a stable form it can execute and suspend/resume. It is a Dou implementation detail, not JavaScript.
-
-## 8. Runtime ownership and concurrency
-
-Program execution has explicit ownership; host work may run concurrently in Go and must return results through the runtime boundary.
+Program execution has explicit ownership. Host work may run concurrently in Go and returns results through the runtime boundary.
 
 ```text
 Dou execution owner
@@ -221,33 +209,30 @@ Dou execution owner
 Go worker goroutine
        │
        ├── filesystem / timer / network work
-       └── post pure-Go result
+       └── post result
                 │
                 ▼
          Dou execution owner
 ```
 
-## 9. Async and top-level await
+## 10. Async and top-level await
 
-Dou owns the async behavior exposed by TypeScript.
+Dou owns the async behavior exposed by TypeScript, including:
 
-That includes:
-
-- `Promise` state;
-- `then` / `catch` continuation scheduling;
-- `Promise.all` behavior currently implemented;
-- `async` functions;
+- native Promise state;
+- continuation scheduling;
+- `Promise.resolve`, `reject`, `all`, `then`, `catch` behavior currently implemented;
+- async functions;
 - `await` suspension and resume;
-- **top-level await**;
+- top-level await;
 - asynchronous module evaluation;
 - dependent modules waiting for async dependency initialization;
-- continuation ordering;
 - unhandled rejection behavior;
 - propagation of runtime failures.
 
-Top-level await is not rejected because of historical JavaScript-target constraints. A module may suspend during evaluation; its dependents are not evaluated until that module completes.
+Top-level await is not restricted by historical JavaScript-target constraints.
 
-## 10. Native host surface
+## 11. Native host surface
 
 The current public surface is:
 
@@ -266,24 +251,44 @@ dou
 
 The canonical declaration remains `types/dou.d.ts`.
 
-Host implementations use direct Go mechanisms:
+Host implementations use direct Go mechanisms such as `time.Timer`, `os.LookupEnv`, `os.ReadFile` and `os.WriteFile`.
+
+## 12. Module semantics
+
+Dou's module evaluator owns dependency ordering and module execution.
+
+The current implementation builds a complete acyclic graph, initializes dependencies first, initializes a resolved module once and supports async suspension through top-level await.
+
+Current gaps such as default imports, namespace imports, export lists, dynamic imports, package resolution or live mutable export bindings remain compatibility work. They are not declarations that those TypeScript features are outside Dou forever.
+
+## 13. Compatibility baseline
+
+TS4 establishes a broad executable baseline against the pinned TypeScript revision.
+
+Supported fixtures must continue to build and execute. Known gaps must continue to be reported explicitly as compatibility/lowering gaps until implemented.
+
+The baseline covers both supported behavior and representative gaps across:
 
 ```text
-sleep              → time.Timer
-environment lookup → os.LookupEnv
-text read           → os.ReadFile + UTF-8 validation
-text write          → os.WriteFile
+type-only syntax
+modules
+async / TLA
+closures
+arrays / objects
+errors
+imports
+control flow
+optional/nullish syntax
+spread/rest
+classes
+enums
+exports
+dynamic import
 ```
 
-## 11. Module semantics
+This baseline is not the end of compatibility work; it is the permanent mechanism that makes compatibility measurable.
 
-Dou's module evaluator owns dependency ordering and module execution. The current implementation builds a complete acyclic graph and evaluates dependencies first. Modules can now suspend through top-level await.
-
-Current limitations such as default imports, dynamic imports, package resolution or live mutable export bindings are **implementation gaps**, not declarations that those TypeScript features are outside Dou forever.
-
-The compatibility target is TypeScript, not the bootstrap module subset.
-
-## 12. Native correction and frontend integration
+## 14. Native correction
 
 The JavaScript-removal correction remains complete:
 
@@ -297,39 +302,39 @@ N5  native host parity / M0-M5 parity         DONE
 N6  remove JavaScript dependencies            DONE
 ```
 
-N6 removed the TypeScript→JavaScript transform, JavaScript AST/module-wrapper path, Goja runtime bridge and direct JavaScript-execution dependencies.
+N6 removed the TypeScript→JavaScript transform, JavaScript AST/module-wrapper path, Goja runtime bridge and JavaScript-execution dependencies.
 
-The post-N6 frontend work integrates Microsoft's native TypeScript compiler API and removes historical language restrictions such as the top-level-await prohibition. This work strengthens the original thesis; it does not reintroduce JavaScript.
+TS1-TS4 then made Microsoft TypeScript the sole frontend authority and removed the bootstrap parser.
 
-## 13. Capability roadmap
+## 15. Capability roadmap
 
-Capability milestones continue from the corrected native foundation, but TypeScript compatibility gaps found by real programs take precedence over declaring a reduced language subset.
+The corrected foundation is now stable enough for capability work:
 
 ```text
-M0-M5  native runtime foundation              DONE
-TS     official frontend / compatibility      ACTIVE
-M6     binary data through local I/O
-M7     outbound HTTP/HTTPS
-M8     inbound HTTP and long-lived runtime
-M9     runtime hardening
-M10    Initial Public Runtime
+N0-N6   native runtime correction             DONE
+TS1-TS4 official frontend stabilization       DONE
+M6      binary data through local I/O         NEXT
+M7      outbound HTTP/HTTPS
+M8      inbound HTTP and long-lived runtime
+M9      runtime hardening
+M10     Initial Public Runtime
  ↓
 Dou v0.1.0
 ```
 
-## 14. Dependency posture
+TypeScript compatibility gaps remain an ongoing backlog and may be fixed whenever real programs or the baseline expose them; they do not require reopening the frontend architecture.
+
+## 16. Dependency posture
 
 Dou may depend on a native TypeScript frontend because implementing the TypeScript grammar and checker twice adds more complexity than the dependency removes.
 
-The dependency rule is:
-
 > Delegate TypeScript language understanding to TypeScript; keep execution in Dou.
 
-The Microsoft native frontend is pinned. Its unstable API is isolated behind `internal/frontend`, so protocol changes do not leak into `module`, `runtime` or host APIs.
+The Microsoft native frontend is pinned and isolated behind `internal/frontend`, so protocol changes do not leak into `module`, `runtime` or host APIs.
 
 Dou still rejects JavaScript execution dependencies. An official native TypeScript compiler is not a JavaScript engine and is not used to emit executable JavaScript.
 
-## 15. North star
+## 17. North star
 
 Dou should feel like a small, direct TypeScript runtime rather than a JavaScript environment wrapped in another product model.
 
@@ -340,6 +345,8 @@ dou build main.ts
 dou fmt
 ```
 
+Those commands remain product direction; not all are Initial Runtime requirements.
+
 The essential user model remains:
 
 ```text
@@ -347,3 +354,5 @@ write TypeScript
       ↓
 Dou runs TypeScript
 ```
+
+**One runtime. One way.**
