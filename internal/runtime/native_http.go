@@ -26,9 +26,11 @@ type nativeHTTPIncomingRequest struct {
 }
 
 type nativeHTTPOutgoingResponse struct {
-	status  int
-	headers http.Header
-	body    []byte
+	status   int
+	headers  http.Header
+	body     []byte
+	text     string
+	textBody bool
 }
 
 func nativeHTTPHostValue() NativeValue {
@@ -84,8 +86,9 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 			bodyReader = bytes.NewReader(body)
 		}
 		req, requestErr := http.NewRequestWithContext(state.ctx, method, url, bodyReader)
-		if requestErr == nil {
-			req.Header = headers.Clone()
+		if requestErr == nil && headers != nil {
+			// headers is already an invocation-time snapshot owned by this worker.
+			req.Header = headers
 		}
 
 		var response *http.Response
@@ -101,7 +104,9 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 			responseBody, requestErr = io.ReadAll(response.Body)
 			if requestErr == nil {
 				status = response.StatusCode
-				responseHeaders = response.Header.Clone()
+				// The worker transfers ownership of this immutable header map to
+				// the runtime task after the response has finished reading.
+				responseHeaders = response.Header
 			}
 		}
 
@@ -120,11 +125,11 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 
 func nativeHTTPRequestOptions(args []NativeValue) (string, http.Header, []byte, error) {
 	method := http.MethodGet
-	headers := make(http.Header)
+	var headers http.Header
 	var body []byte
 
 	if len(args) < 2 || args[1].Kind == NativeUndefined {
-		return method, headers, nil, nil
+		return method, nil, nil, nil
 	}
 	options := args[1]
 	if options.Kind != NativeObjectValue || options.Object == nil {
@@ -225,16 +230,24 @@ func (f *nativeFrame) handleNativeHTTPRequest(
 	writer http.ResponseWriter,
 	request *http.Request,
 ) {
-	body, err := io.ReadAll(request.Body)
-	if err != nil {
-		http.Error(writer, "invalid request body", http.StatusBadRequest)
-		return
+	var body []byte
+	var err error
+	if request.Body != nil && request.Body != http.NoBody {
+		body, err = io.ReadAll(request.Body)
+		if err != nil {
+			http.Error(writer, "invalid request body", http.StatusBadRequest)
+			return
+		}
 	}
+
 	incoming := nativeHTTPIncomingRequest{
-		method:  request.Method,
-		url:     request.URL.String(),
-		host:    request.Host,
-		headers: request.Header.Clone(),
+		method: request.Method,
+		url:    request.URL.String(),
+		host:   request.Host,
+		// ServeHTTP does not touch the request again until this handler
+		// returns, so the runtime owner can borrow the immutable header map
+		// while the HTTP goroutine waits for the response.
+		headers: request.Header,
 		body:    body,
 	}
 	result := make(chan nativeHTTPOutgoingResponse, 1)
@@ -248,16 +261,33 @@ func (f *nativeFrame) handleNativeHTTPRequest(
 			result <- nativeHTTPInternalServerError()
 			return nil
 		}
-		promise := f.runtime.promiseFromValue(value)
+
+		// Fast path: synchronous handlers do not need an artificial Promise,
+		// Promise reaction, or microtask just to hand a response back to Go.
+		if value.Kind != NativePromiseValue || value.Promise == nil {
+			result <- nativeHTTPResponseFromHandlerValue(value)
+			return nil
+		}
+
+		promise := value.Promise
+		// An async function that completed without suspension already has a
+		// settled Promise. Treat the HTTP host as an internal observer and avoid
+		// scheduling an otherwise redundant reaction microtask.
+		if promise.state == nativePromiseFulfilled {
+			promise.handled = true
+			result <- nativeHTTPResponseFromHandlerValue(promise.result)
+			return nil
+		}
+		if promise.state == nativePromiseRejected {
+			promise.handled = true
+			result <- nativeHTTPInternalServerError()
+			return nil
+		}
+
 		f.runtime.observePromise(
 			promise,
 			func(responseValue NativeValue) error {
-				response, responseErr := nativeHTTPServerResponseSnapshot(responseValue)
-				if responseErr != nil {
-					result <- nativeHTTPInternalServerError()
-					return nil
-				}
-				result <- response
+				result <- nativeHTTPResponseFromHandlerValue(responseValue)
 				return nil
 			},
 			func(reason NativeValue) error {
@@ -279,6 +309,14 @@ func (f *nativeFrame) handleNativeHTTPRequest(
 	case <-server.done:
 		http.Error(writer, "server closed", http.StatusServiceUnavailable)
 	}
+}
+
+func nativeHTTPResponseFromHandlerValue(value NativeValue) nativeHTTPOutgoingResponse {
+	response, err := nativeHTTPServerResponseSnapshot(value)
+	if err != nil {
+		return nativeHTTPInternalServerError()
+	}
+	return response
 }
 
 func (f *nativeFrame) nativeHTTPServerClose(builtin *nativeBuiltin) (NativeValue, error) {
@@ -376,7 +414,7 @@ func nativeHTTPServerResponseSnapshot(value NativeValue) (nativeHTTPOutgoingResp
 	if value.Kind != NativeObjectValue || value.Object == nil {
 		return nativeHTTPOutgoingResponse{}, nativeTypeError("dou.http.serve: handler must return a response object")
 	}
-	response := nativeHTTPOutgoingResponse{status: http.StatusOK, headers: make(http.Header)}
+	response := nativeHTTPOutgoingResponse{status: http.StatusOK}
 	if status, ok := value.Object["status"]; ok && status.Kind != NativeUndefined {
 		if status.Kind != NativeNumber || status.Number != float64(int(status.Number)) || status.Number < 100 || status.Number > 999 {
 			return nativeHTTPOutgoingResponse{}, nativeTypeError("dou.http.serve: response status must be an integer from 100 to 999")
@@ -393,7 +431,8 @@ func nativeHTTPServerResponseSnapshot(value NativeValue) (nativeHTTPOutgoingResp
 	if body, ok := value.Object["body"]; ok && body.Kind != NativeUndefined {
 		switch body.Kind {
 		case NativeString:
-			response.body = []byte(body.String)
+			response.text = body.String
+			response.textBody = true
 		case NativeUint8ArrayValue:
 			data, err := nativeBytesSnapshot(body, "dou.http.serve")
 			if err != nil {
@@ -409,9 +448,9 @@ func nativeHTTPServerResponseSnapshot(value NativeValue) (nativeHTTPOutgoingResp
 
 func nativeHTTPInternalServerError() nativeHTTPOutgoingResponse {
 	return nativeHTTPOutgoingResponse{
-		status:  http.StatusInternalServerError,
-		headers: make(http.Header),
-		body:    []byte("internal server error"),
+		status:   http.StatusInternalServerError,
+		text:     "internal server error",
+		textBody: true,
 	}
 }
 
@@ -422,5 +461,9 @@ func writeNativeHTTPResponse(writer http.ResponseWriter, response nativeHTTPOutg
 		}
 	}
 	writer.WriteHeader(response.status)
+	if response.textBody {
+		_, _ = io.WriteString(writer, response.text)
+		return
+	}
 	_, _ = writer.Write(response.body)
 }
