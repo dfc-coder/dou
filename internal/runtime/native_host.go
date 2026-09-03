@@ -10,7 +10,10 @@ import (
 	"unicode/utf8"
 )
 
-const nativeMaxSleepMilliseconds = int64(math.MaxInt64) / int64(time.Millisecond)
+const (
+	nativeMaxSleepMilliseconds = int64(math.MaxInt64) / int64(time.Millisecond)
+	nativeHostTaskQueueCapacity = 1024
+)
 
 type nativeHostTask func() error
 
@@ -30,13 +33,22 @@ func newNativeHostRunState() *nativeHostRunState {
 
 func (s *nativeHostRunState) post(host *nativeHostRuntime, task nativeHostTask) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	if s.closed {
+		s.mu.Unlock()
 		return false
 	}
-	host.post(task)
-	return true
+	done := s.done
+	s.mu.Unlock()
+
+	// Bounded queue provides backpressure instead of letting bursts grow an
+	// unbounded pending slice. Producers block outside the runtime owner and
+	// wake as soon as the owner consumes work.
+	select {
+	case host.tasks <- task:
+		return true
+	case <-done:
+		return false
+	}
 }
 
 func (s *nativeHostRunState) close() {
@@ -52,9 +64,7 @@ func (s *nativeHostRunState) close() {
 }
 
 type nativeHostRuntime struct {
-	mu               sync.Mutex
-	pending          []nativeHostTask
-	wake             chan struct{}
+	tasks            chan nativeHostTask
 	refs             int
 	state            *nativeHostRunState
 	dou              NativeValue
@@ -64,7 +74,7 @@ type nativeHostRuntime struct {
 
 func newNativeHostRuntime(args []string) *nativeHostRuntime {
 	host := &nativeHostRuntime{
-		wake:        make(chan struct{}, 1),
+		tasks:       make(chan nativeHostTask, nativeHostTaskQueueCapacity),
 		state:       newNativeHostRunState(),
 		httpServers: make(map[int]*nativeHTTPServer),
 	}
@@ -91,32 +101,6 @@ func newNativeHostRuntime(args []string) *nativeHostRuntime {
 		"http":  nativeHTTPHostValue(),
 	}}
 	return host
-}
-
-func (h *nativeHostRuntime) post(task nativeHostTask) {
-	h.mu.Lock()
-	h.pending = append(h.pending, task)
-	h.mu.Unlock()
-
-	select {
-	case h.wake <- struct{}{}:
-	default:
-	}
-}
-
-func (h *nativeHostRuntime) takePending() []nativeHostTask {
-	h.mu.Lock()
-	tasks := h.pending
-	h.pending = nil
-	h.mu.Unlock()
-	return tasks
-}
-
-func (h *nativeHostRuntime) hasPending() bool {
-	h.mu.Lock()
-	has := len(h.pending) > 0
-	h.mu.Unlock()
-	return has
 }
 
 func (h *nativeHostRuntime) ref() {
@@ -166,22 +150,36 @@ func (r *nativeRuntime) runUntilIdle() error {
 	}
 
 	for {
-		for _, task := range r.host.takePending() {
-			if err := task(); err != nil {
-				return err
-			}
-			if err := r.drainMicrotasks(); err != nil {
-				return err
+		// Drain all work already available before blocking. This keeps a burst
+		// inside one owner turn without allocating/switching pending slices.
+		for {
+			select {
+			case task := <-r.host.tasks:
+				if err := task(); err != nil {
+					return err
+				}
+				if err := r.drainMicrotasks(); err != nil {
+					return err
+				}
+			default:
+				goto drained
 			}
 		}
 
-		if r.host.refs == 0 && !r.host.hasPending() {
+	drained:
+		// Every worker that can post future work owns a host ref. Therefore no
+		// future task can appear once refs reaches zero and the queue is empty.
+		if r.host.refs == 0 {
 			return nil
 		}
-		if r.host.hasPending() {
-			continue
+
+		task := <-r.host.tasks
+		if err := task(); err != nil {
+			return err
 		}
-		<-r.host.wake
+		if err := r.drainMicrotasks(); err != nil {
+			return err
+		}
 	}
 }
 
