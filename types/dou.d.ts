@@ -37,6 +37,39 @@ type DouHttpServer = {
   close(): Promise<void>
 }
 
+interface String {
+  readonly length: number
+  slice(start?: number, end?: number): string
+  substring(start?: number, end?: number): string
+  includes(searchString: string, position?: number): boolean
+  startsWith(searchString: string, position?: number): boolean
+  endsWith(searchString: string, endPosition?: number): boolean
+  split(separator?: string, limit?: number): string[]
+}
+
+declare var JSON: {
+  parse(text: string): any
+  stringify(value: unknown): string | undefined
+}
+
+declare class TextEncoder {
+  readonly encoding: "utf-8"
+  encode(input?: string): Uint8Array
+}
+
+type DouTextDecoderOptions = {
+  fatal?: boolean
+  ignoreBOM?: boolean
+}
+
+declare class TextDecoder {
+  constructor(label?: string, options?: DouTextDecoderOptions)
+  readonly encoding: "utf-8"
+  readonly fatal: boolean
+  readonly ignoreBOM: boolean
+  decode(input?: Uint8Array): string
+}
+
 declare var console: {
   log(...values: unknown[]): void
 }
