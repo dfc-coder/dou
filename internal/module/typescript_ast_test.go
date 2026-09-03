@@ -35,13 +35,16 @@ console.log("hello from official ast")
 		t.Fatalf("module count = %d, want 1", len(program.Modules))
 	}
 	code := program.Modules[0].Code
-	if len(code) != 2 {
-		t.Fatalf("instruction count = %d, want 2: %#v", len(code), code)
+	if len(code) != 3 {
+		t.Fatalf("instruction count = %d, want 3: %#v", len(code), code)
 	}
 	if code[0].Op != NativePushString || code[0].Text != "hello from official ast" {
 		t.Fatalf("instruction[0] = %#v, want PushString", code[0])
 	}
 	if code[1].Op != NativeConsoleLog || code[1].Count != 1 {
 		t.Fatalf("instruction[1] = %#v, want ConsoleLog(1)", code[1])
+	}
+	if code[2].Op != NativeReturn {
+		t.Fatalf("instruction[2] = %#v, want Return", code[2])
 	}
 }
