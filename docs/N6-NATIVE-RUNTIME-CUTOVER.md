@@ -63,10 +63,8 @@ return runtime.Run(program, stdout, args...)
 [x] go.mod has no Goja/esbuild/tdewolff dependency
 [x] Go source has no Goja/esbuild/tdewolff import
 [x] bootstrap source files are deleted
-[x] canonical transition documentation describes the final native implementation
+[x] README/THESIS/Design Law describe the final native implementation
 ```
-
-The final canonical-doc synchronization (`README.md`, `THESIS.md`, `DESIGN-LAW.md`) is part of the N6 closeout commit sequence and does not alter runtime code.
 
 ## How would the creators of Go do it?
 
