@@ -61,7 +61,7 @@ point.x = 35
 
 const makeAdder = (x: number) => (y: number) => x + y
 const answer = makeAdder(20)(22)
-const message = `+"`answer=${answer}`"+`
+const message = `+"`"+`answer=${answer}`+"`"+`
 
 console.log(values[1], point.x, message)
 `)
