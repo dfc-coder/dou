@@ -17,10 +17,10 @@ const nativeJSONMaxDepth = 128
 func nativeWebGlobal(name string) (NativeValue, bool) {
 	switch name {
 	case "JSON":
-		return NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+		return nativeObjectValue(map[string]NativeValue{
 			"parse":     nativeBuiltinValue("JSON.parse", NativeValue{}),
 			"stringify": nativeBuiltinValue("JSON.stringify", NativeValue{}),
-		}}, true
+		}), true
 	case "TextEncoder", "TextDecoder", "SyntaxError":
 		return nativeBuiltinValue(name, NativeValue{}), true
 	default:
@@ -35,25 +35,25 @@ func constructNativeWeb(callee NativeValue, args []NativeValue) (NativeValue, bo
 
 	switch callee.Builtin.name {
 	case "TextEncoder":
-		return NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+		return nativeObjectValue(map[string]NativeValue{
 			"encoding": {Kind: NativeString, String: "utf-8"},
 			"encode":   nativeBuiltinValue("TextEncoder.encode", NativeValue{}),
-		}}, true, nil
+		}), true, nil
 	case "TextDecoder":
 		fatal, ignoreBOM, err := nativeTextDecoderOptions(args)
 		if err != nil {
 			return NativeValue{}, true, err
 		}
-		receiver := NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+		receiver := nativeObjectValue(map[string]NativeValue{
 			"fatal":     {Kind: NativeBoolean, Boolean: fatal},
 			"ignoreBOM": {Kind: NativeBoolean, Boolean: ignoreBOM},
-		}}
-		return NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+		})
+		return nativeObjectValue(map[string]NativeValue{
 			"encoding":  {Kind: NativeString, String: "utf-8"},
 			"fatal":     {Kind: NativeBoolean, Boolean: fatal},
 			"ignoreBOM": {Kind: NativeBoolean, Boolean: ignoreBOM},
 			"decode":    nativeBuiltinValue("TextDecoder.decode", receiver),
-		}}, true, nil
+		}), true, nil
 	case "SyntaxError":
 		message := ""
 		if len(args) > 0 && args[0].Kind != NativeUndefined {
@@ -86,10 +86,10 @@ func nativeTextDecoderOptions(args []NativeValue) (bool, bool, error) {
 		if options.Kind != NativeObjectValue || options.Object == nil {
 			return false, false, nativeTypeError("TextDecoder: options must be an object")
 		}
-		if value, ok := options.Object["fatal"]; ok && value.Kind != NativeUndefined {
+		if value, ok := options.Object.get("fatal"); ok && value.Kind != NativeUndefined {
 			fatal = nativeTruthy(value)
 		}
-		if value, ok := options.Object["ignoreBOM"]; ok && value.Kind != NativeUndefined {
+		if value, ok := options.Object.get("ignoreBOM"); ok && value.Kind != NativeUndefined {
 			ignoreBOM = nativeTruthy(value)
 		}
 	}
@@ -195,7 +195,7 @@ func nativeValueFromJSON(value any, depth int) (NativeValue, error) {
 			}
 			object[key] = converted
 		}
-		return NativeValue{Kind: NativeObjectValue, Object: object}, nil
+		return nativeObjectValue(object), nil
 	default:
 		return NativeValue{}, nativeTypeError("JSON.parse: unsupported decoded value %T", value)
 	}
@@ -292,18 +292,24 @@ func nativeJSONValue(
 		seen[identity] = true
 		defer delete(seen, identity)
 
-		object := make(map[string]any, len(value.Object))
-		for key, item := range value.Object {
+		object := make(map[string]any, value.Object.len())
+		var conversionErr error
+		value.Object.rangeValues(func(key string, item NativeValue) bool {
 			if strings.HasPrefix(key, "__") {
-				continue
+				return true
 			}
 			converted, include, err := nativeJSONValue(item, nativeJSONContextObject, seen, depth+1)
 			if err != nil {
-				return nil, false, err
+				conversionErr = err
+				return false
 			}
 			if include {
 				object[key] = converted
 			}
+			return true
+		})
+		if conversionErr != nil {
+			return nil, false, conversionErr
 		}
 		return object, true, nil
 	case NativeUint8ArrayValue:
@@ -335,10 +341,10 @@ func nativeTextDecode(receiver NativeValue, args []NativeValue) (NativeValue, er
 	fatal := false
 	ignoreBOM := false
 	if receiver.Kind == NativeObjectValue && receiver.Object != nil {
-		if value, ok := receiver.Object["fatal"]; ok && value.Kind == NativeBoolean {
+		if value, ok := receiver.Object.get("fatal"); ok && value.Kind == NativeBoolean {
 			fatal = value.Boolean
 		}
-		if value, ok := receiver.Object["ignoreBOM"]; ok && value.Kind == NativeBoolean {
+		if value, ok := receiver.Object.get("ignoreBOM"); ok && value.Kind == NativeBoolean {
 			ignoreBOM = value.Boolean
 		}
 	}
