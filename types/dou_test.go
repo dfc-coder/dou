@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestCanonicalDeclarationMatchesM5RuntimeSurface(t *testing.T) {
+func TestCanonicalDeclarationMatchesM6RuntimeSurface(t *testing.T) {
 	data, err := os.ReadFile("dou.d.ts")
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
@@ -25,6 +25,8 @@ declare var dou: {
   fs: {
     readText(path: string): Promise<string>
     writeText(path: string, text: string): Promise<void>
+    readFile(path: string): Promise<Uint8Array>
+    writeFile(path: string, data: Uint8Array): Promise<void>
   }
 }
 `
@@ -51,7 +53,10 @@ func TestCanonicalDeclarationDoesNotAdvertiseFutureHostSurface(t *testing.T) {
 		"dou.env.set",
 		"dou.env.delete",
 		"dou.env.keys",
-		"readFile",
+		"readDir",
+		"mkdir",
+		"remove",
+		"rename",
 		": any",
 	} {
 		if strings.Contains(string(data), forbidden) {
