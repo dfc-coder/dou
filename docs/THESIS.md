@@ -217,6 +217,8 @@ Go worker goroutine
 
 Workers may carry pure Go data, but they do not mutate runtime-owned TypeScript state directly. Where mutable runtime data must cross into concurrent host work, Dou creates an explicit ownership-safe snapshot.
 
+M8 preserves this rule for inbound HTTP. `net/http` request goroutines read requests into pure Go snapshots and post handler execution to the Dou owner. TypeScript handlers never execute directly on Go HTTP goroutines.
+
 ## 10. Async and top-level await
 
 Dou owns the async behavior exposed by TypeScript, including:
@@ -234,6 +236,8 @@ Dou owns the async behavior exposed by TypeScript, including:
 
 Top-level await is not restricted by historical JavaScript-target constraints.
 
+Long-lived host resources participate in the same liveness model. An active HTTP server keeps the Dou run alive until it is closed or the runtime terminates.
+
 ## 11. Native host surface
 
 The current public surface is:
@@ -246,20 +250,27 @@ dou
 ├── env
 │   └── get(name: string): string | undefined
 ├── sleep(milliseconds: number): Promise<void>
-└── fs
-    ├── readText(path: string): Promise<string>
-    ├── writeText(path: string, text: string): Promise<void>
-    ├── readFile(path: string): Promise<Uint8Array>
-    └── writeFile(path: string, data: Uint8Array): Promise<void>
+├── fs
+│   ├── readText(path: string): Promise<string>
+│   ├── writeText(path: string, text: string): Promise<void>
+│   ├── readFile(path: string): Promise<Uint8Array>
+│   └── writeFile(path: string, data: Uint8Array): Promise<void>
+└── http
+    ├── request(url, options?): Promise<Response>
+    └── serve(address, handler): Server
 ```
 
 The canonical declaration remains `types/dou.d.ts`.
 
-Host implementations use direct Go mechanisms such as `time.Timer`, `os.LookupEnv`, `os.ReadFile` and `os.WriteFile`.
+Host implementations use direct Go mechanisms such as `time.Timer`, `os.LookupEnv`, `os.ReadFile`, `os.WriteFile`, `net/http` and `net.Listener`.
 
 M6 keeps text and binary paths separate. Text APIs retain their UTF-8 contract; binary APIs preserve arbitrary bytes. `readFile` transfers the `[]byte` returned by `os.ReadFile` into runtime-owned `Uint8Array` storage. `writeFile` takes an invocation-time byte snapshot before starting concurrent host work so a Go worker never races with mutation of runtime-owned TypeScript state.
 
 The TypeScript-visible byte container is standard `Uint8Array`, not a Dou-specific byte language type. The M6 implementation covers the behavior required for binary local I/O; broader TypedArray/ArrayBuffer semantics remain compatibility work under the full TypeScript target.
+
+M7 adds outbound HTTP/HTTPS through `dou.http.request`. It uses Go `net/http` directly, snapshots mutable request data before concurrent work, resolves ordinary HTTP status codes as responses, and reports network/protocol failures by rejecting the native Promise. It is intentionally not a browser `fetch` compatibility layer.
+
+M8 adds inbound HTTP through `dou.http.serve`. Binding authority is the OS process authority. A server exposes its actual bound address and explicit asynchronous `close`. HTTP request goroutines communicate with the single Dou execution owner through pure Go snapshots and the existing host task queue. Handler throws/rejections return a generic HTTP 500 response rather than exposing runtime details.
 
 ## 12. Module semantics
 
@@ -296,7 +307,7 @@ dynamic import
 
 This baseline is not the end of compatibility work; it is the permanent mechanism that makes compatibility measurable.
 
-## 14. Native correction and practical core
+## 14. Native correction and capability milestones
 
 The JavaScript-removal correction remains complete:
 
@@ -318,18 +329,22 @@ P0 added the small reusable control-flow core required for ordinary programs, in
 
 M6 adds binary local I/O with standard `Uint8Array` values and direct Go `[]byte` ownership semantics.
 
+M7 adds native outbound HTTP/HTTPS using `net/http` and the existing Promise/liveness boundary.
+
+M8 adds native inbound HTTP, explicit server lifecycle and long-lived runtime ownership without introducing a router, middleware framework or second scheduler.
+
 ## 15. Capability roadmap
 
-The corrected foundation is stable enough for capability work:
+The corrected foundation and initial I/O/network capability set are complete through M8:
 
 ```text
 N0-N6   native runtime correction             DONE
 TS1-TS4 official frontend stabilization       DONE
 P0      Practical TypeScript Core             DONE
 M6      binary data through local I/O         DONE
-M7      outbound HTTP/HTTPS                   NEXT
-M8      inbound HTTP and long-lived runtime
-M9      runtime hardening
+M7      outbound HTTP/HTTPS                   DONE
+M8      inbound HTTP and long-lived runtime   DONE
+M9      runtime hardening                     NEXT
 M10     Initial Public Runtime
  ↓
 Dou v0.1.0
@@ -346,6 +361,8 @@ Dou may depend on a native TypeScript frontend because implementing the TypeScri
 The Microsoft native frontend is pinned and isolated behind `internal/frontend`, so protocol changes do not leak into `module`, `runtime` or host APIs.
 
 Dou still rejects JavaScript execution dependencies. An official native TypeScript compiler is not a JavaScript engine and is not used to emit executable JavaScript.
+
+M7 and M8 add no third-party HTTP/runtime dependency. They rely on Go's standard `net/http`, `net` and `context` packages.
 
 ## 17. North star
 
