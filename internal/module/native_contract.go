@@ -7,8 +7,6 @@ import (
 	"github.com/dfc-coder/dou/internal/frontend"
 )
 
-const nativeAwaitRuntimeBinding = "__dou_await__"
-
 // BuildNativeChecked builds the complete native program and enforces Dou-owned
 // program-contract rules before any module is executed.
 func BuildNativeChecked(entry string) (NativeProgram, error) {
@@ -30,12 +28,6 @@ func ValidateNativeContract(program NativeProgram) error {
 		}
 		if err := frontend.ValidateNativeSourceContract(module.Path, source); err != nil {
 			return err
-		}
-
-		for _, instruction := range module.Code {
-			if instruction.Op == NativeLoadLocal && instruction.Text == nativeAwaitRuntimeBinding {
-				return fmt.Errorf("%s: top-level await is not supported by Dou", module.Path)
-			}
 		}
 	}
 	return nil
