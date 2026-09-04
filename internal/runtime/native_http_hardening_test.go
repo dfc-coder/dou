@@ -128,10 +128,14 @@ main()
 
 func TestNativeHTTPHardeningOptionsValidateRanges(t *testing.T) {
 	program := compileNativeHTTPTest(t, `
+function handle(request) {
+  return { status: 200 }
+}
+
 try {
-  dou.http.serve("127.0.0.1:0", function(request) {
-    return { status: 200 }
-  }, { maxBodyBytes: 0 })
+  dou.http.serve("127.0.0.1:0", handle, {
+    maxBodyBytes: 0,
+  })
 } catch (err) {
   console.log(err.name)
 }
