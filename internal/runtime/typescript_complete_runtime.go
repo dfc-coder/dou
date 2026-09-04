@@ -61,3 +61,71 @@ func nativeObjectAssign(args []NativeValue) (NativeValue, error) {
 	}
 	return target, nil
 }
+
+func nativeIterableValues(args []NativeValue) (NativeValue, error) {
+	if len(args) != 1 {
+		return NativeValue{}, nativeTypeError("internal values materializer requires one value")
+	}
+	value := args[0]
+	var elements []NativeValue
+	switch value.Kind {
+	case NativeArrayValue:
+		if value.Array != nil {
+			elements = append(elements, value.Array.elements...)
+		}
+	case NativeString:
+		for _, item := range []rune(value.String) {
+			elements = append(elements, NativeValue{Kind: NativeString, String: string(item)})
+		}
+	case NativeUint8ArrayValue:
+		if value.Bytes != nil {
+			elements = make([]NativeValue, len(value.Bytes.data))
+			for i, item := range value.Bytes.data {
+				elements[i] = NativeValue{Kind: NativeNumber, Number: float64(item)}
+			}
+		}
+	default:
+		return NativeValue{}, nativeTypeError("value is not iterable")
+	}
+	return NativeValue{Kind: NativeArrayValue, Array: &nativeArray{elements: elements}}, nil
+}
+
+func nativeEnumerableKeys(args []NativeValue) (NativeValue, error) {
+	if len(args) != 1 {
+		return NativeValue{}, nativeTypeError("internal keys materializer requires one value")
+	}
+	value := args[0]
+	keys := make([]NativeValue, 0)
+	switch value.Kind {
+	case NativeObjectValue:
+		if value.Object != nil {
+			value.Object.rangeValues(func(name string, _ NativeValue) bool {
+				if len(name) < 2 || name[:2] != "__" {
+					keys = append(keys, NativeValue{Kind: NativeString, String: name})
+				}
+				return true
+			})
+		}
+	case NativeArrayValue:
+		if value.Array != nil {
+			keys = make([]NativeValue, len(value.Array.elements))
+			for i := range value.Array.elements {
+				keys[i] = NativeValue{Kind: NativeString, String: strconv.Itoa(i)}
+			}
+		}
+	case NativeString:
+		for i := range []rune(value.String) {
+			keys = append(keys, NativeValue{Kind: NativeString, String: strconv.Itoa(i)})
+		}
+	case NativeUint8ArrayValue:
+		if value.Bytes != nil {
+			keys = make([]NativeValue, len(value.Bytes.data))
+			for i := range value.Bytes.data {
+				keys[i] = NativeValue{Kind: NativeString, String: strconv.Itoa(i)}
+			}
+		}
+	case NativeUndefined, NativeNull:
+		return NativeValue{}, nativeTypeError("cannot enumerate null or undefined")
+	}
+	return NativeValue{Kind: NativeArrayValue, Array: &nativeArray{elements: keys}}, nil
+}
