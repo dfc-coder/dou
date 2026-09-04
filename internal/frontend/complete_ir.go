@@ -8,4 +8,4 @@ type ExportAliasDecl struct {
 	Exported string
 }
 
-func (ExportAliasDecl) statementNode() {}
+func (ExportAliasDecl) isStatement() {}
