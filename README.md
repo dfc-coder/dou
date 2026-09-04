@@ -46,6 +46,8 @@ M7   Outbound HTTP/HTTPS                 DONE
 M8   Inbound HTTP / long-lived runtime   DONE
 P1   Practical Web Core                  DONE
 B0   Runtime Benchmark Baseline          DONE
+B2   Compact runtime architecture        ACTIVE
+M9   Runtime hardening                   IMPLEMENTED
 ```
 
 The executable compatibility baseline lives in `internal/compatibility/typescript_test.go`. It distinguishes supported behavior from explicit compatibility gaps. Those gaps remain part of the TypeScript target and form a continuous backlog while capability work proceeds.
@@ -83,6 +85,10 @@ dou.fs.readFile / writeFile
 dou.http.request
 dou.http.serve
 long-lived HTTP server liveness + graceful close
+bounded HTTP request/response bodies
+HTTP server/client deadlines
+bounded HTTP server admission / overload shedding
+shared outbound connection pooling
 dou.args
 dou.env.get
 ```
@@ -110,12 +116,14 @@ const response = await dou.http.request("https://example.com/data", {
   method: "POST",
   headers: { "Content-Type": "application/octet-stream" },
   body: new Uint8Array([0, 255, 128]),
+  timeoutMs: 10_000,
+  maxResponseBodyBytes: 4_194_304,
 })
 
 console.log(response.status, response.body.length)
 ```
 
-A Dou program can own a long-lived HTTP server:
+A Dou program can own a long-lived HTTP server with finite production limits:
 
 ```ts
 async function handle(request) {
@@ -125,7 +133,17 @@ async function handle(request) {
   }
 }
 
-const server = dou.http.serve("127.0.0.1:8080", handle)
+const server = dou.http.serve("127.0.0.1:8080", handle, {
+  maxBodyBytes: 1_048_576,
+  maxHeaderBytes: 16_384,
+  readHeaderTimeoutMs: 5_000,
+  readTimeoutMs: 30_000,
+  writeTimeoutMs: 30_000,
+  idleTimeoutMs: 65_000,
+  requestTimeoutMs: 30_000,
+  shutdownTimeoutMs: 10_000,
+  maxConcurrentRequests: 1024,
+})
 ```
 
 P1 makes that HTTP surface usable for ordinary JSON APIs:
@@ -149,6 +167,30 @@ async function handle(request) {
 ```
 
 P1 has an executable create/read/update/delete acceptance test using the real `dou.http.request` and `dou.http.serve` paths.
+
+## Runtime hardening
+
+M9 makes the existing M7/M8 HTTP boundary finite under ordinary production pressure rather than adding another framework layer.
+
+Default policy:
+
+```text
+inbound body             1 MiB
+inbound headers          16 KiB
+read-header timeout      5 s
+read timeout             30 s
+write timeout            30 s
+idle timeout             65 s
+handler timeout          30 s
+shutdown timeout         10 s
+admitted requests        1024
+outbound timeout         30 s
+outbound response body   4 MiB
+```
+
+Oversized inbound bodies return 413, exhausted admission returns 503, slow handlers return 504, outbound over-limit responses reject their Promise, and graceful close is deadline-bounded with forced close as the fallback.
+
+See [`docs/milestones/M9/BDD.md`](docs/milestones/M9/BDD.md) and [`docs/milestones/M9/SDD.md`](docs/milestones/M9/SDD.md).
 
 ## Runtime benchmark baseline
 
@@ -253,7 +295,7 @@ dou
 │   └── writeFile(path: string, data: Uint8Array): Promise<void>
 └── http
     ├── request(url, options?): Promise<Response>
-    └── serve(address, handler): Server
+    └── serve(address, handler, options?): Server
 ```
 
 The practical standard runtime surface also includes `JSON`, UTF-8 `TextEncoder`/`TextDecoder`, and the P1 String methods declared in `types/dou.d.ts`.
@@ -299,6 +341,8 @@ That includes filesystem and network authority allowed to the process. Dou does 
 - [`docs/milestones/M7/SDD.md`](docs/milestones/M7/SDD.md) — M7 HTTP client ownership and lifecycle design.
 - [`docs/milestones/M8/BDD.md`](docs/milestones/M8/BDD.md) — M8 inbound HTTP behavior.
 - [`docs/milestones/M8/SDD.md`](docs/milestones/M8/SDD.md) — M8 server ownership and long-lived runtime design.
+- [`docs/milestones/M9/BDD.md`](docs/milestones/M9/BDD.md) — M9 bounded production behavior.
+- [`docs/milestones/M9/SDD.md`](docs/milestones/M9/SDD.md) — M9 limits, deadlines, admission and shutdown design.
 - [`docs/milestones/B0/BDD.md`](docs/milestones/B0/BDD.md) — B0 benchmark behavior and acceptance criteria.
 - [`docs/milestones/B0/SDD.md`](docs/milestones/B0/SDD.md) — B0 methodology and diagnostic design.
 
@@ -308,13 +352,13 @@ With `DOU_TYPESCRIPT_COMPILER` configured:
 
 ```bash
 go test ./...
-go test ./internal/runtime -run 'TestNative(PracticalWebCore|TextDecoder)' -v
+go test ./internal/runtime -run 'TestNativeHTTP' -v
 go test ./internal/compatibility -run TestTypeScriptCompatibilityBaseline -v
 go test -race ./...
 CGO_ENABLED=0 go build -o dou ./cmd/dou
 ```
 
-CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, guards against a hand-written frontend parser, runs the compatibility baseline and executes module, async, top-level-await, filesystem and HTTP regression tests. P1's full CRUD acceptance runs inside `go test ./...`; B0 adds a short Dou-only benchmark harness smoke without performance thresholds.
+CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, guards against a hand-written frontend parser, runs the compatibility baseline and executes module, async, top-level-await, filesystem and HTTP regression tests. P1's full CRUD acceptance and M9 hardening tests run inside `go test ./...`; B0 adds a short Dou-only benchmark harness smoke without performance thresholds.
 
 ## Roadmap
 
@@ -327,8 +371,9 @@ M7     outbound HTTP/HTTPS                    DONE
 M8     inbound HTTP and long-lived runtime    DONE
 P1     Practical Web Core                     DONE
 B0     Runtime Benchmark Baseline             DONE
-M9     runtime hardening                      NEXT
-M10    Initial Public Runtime
+B2     compact runtime architecture           ACTIVE
+M9     runtime hardening                      IMPLEMENTED
+M10    Initial Public Runtime                 NEXT
 ```
 
 ## North star
