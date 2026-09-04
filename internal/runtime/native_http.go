@@ -312,7 +312,7 @@ func nativeHTTPIntegerOption(object *nativeObject, name, api string, fallback, m
 		return 0, nativeTypeError("%s: %s must be an integer", api, name)
 	}
 	if value.Number < float64(minimum) || value.Number > float64(nativeMaxSleepMilliseconds) {
-		return 0, nativeRangeError("%s: %s is out of range", api, name)
+		return 0, nativeRangeError(fmt.Sprintf("%s: %s is out of range", api, name))
 	}
 	return int64(value.Number), nil
 }
