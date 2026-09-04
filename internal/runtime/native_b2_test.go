@@ -74,14 +74,35 @@ func TestB2ObjectSlotsUseFourByteValues(t *testing.T) {
 			{Kind: NativeBoolean, Boolean: true},
 		},
 	)
-	if got := unsafe.Sizeof(object.slots[0]); got != 4 {
+	id, _ := object.compactSlot(0)
+	active, _ := object.compactSlot(2)
+	if got := unsafe.Sizeof(id); got != 4 {
 		t.Fatalf("object slot size = %d, want 4", got)
 	}
-	if object.slots[0].tag() != compactTagSmallInt {
-		t.Fatalf("id tag = %d, want small integer", object.slots[0].tag())
+	if id.tag() != compactTagSmallInt {
+		t.Fatalf("id tag = %d, want small integer", id.tag())
 	}
-	if object.slots[2] != compactSpecialValue(compactSpecialTrue) {
-		t.Fatalf("active = %#x, want inline true", object.slots[2])
+	if active != compactSpecialValue(compactSpecialTrue) {
+		t.Fatalf("active = %#x, want inline true", active)
+	}
+	if len(object.out) != 0 {
+		t.Fatalf("small object allocated out-of-line slots: %d", len(object.out))
+	}
+}
+
+func TestB2ObjectSpillsAfterInlineCapacity(t *testing.T) {
+	names := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}
+	values := make([]NativeValue, len(names))
+	for i := range values {
+		values[i] = NativeValue{Kind: NativeNumber, Number: float64(i)}
+	}
+	object := newNativeObjectOrdered(names, values)
+	if len(object.out) != len(names) {
+		t.Fatalf("out-of-line slots = %d, want %d", len(object.out), len(names))
+	}
+	last, ok := object.get("i")
+	if !ok || last.Kind != NativeNumber || last.Number != 8 {
+		t.Fatalf("last property = %#v, %v", last, ok)
 	}
 }
 
