@@ -82,48 +82,49 @@ console.log(total, calls, label, 7 % 4)
 `,
 		}, "8 0 ok 3\n"),
 
-		gapCase("default import", map[string]string{
-			"value.ts": `export const value = 42`,
+		supportedCase("default import", map[string]string{
+			"value.ts": `const value = 42; export default value`,
 			"main.ts":  `import value from "./value.ts"; console.log(value)`,
-		}),
-		gapCase("namespace import", map[string]string{
+		}, "42\n"),
+		supportedCase("namespace import", map[string]string{
 			"value.ts": `export const value = 42`,
 			"main.ts":  `import * as values from "./value.ts"; console.log(values.value)`,
-		}),
-		gapCase("destructuring", map[string]string{
-			"main.ts": `const [a, b] = [20, 22]; console.log(a + b)`,
-		}),
-		gapCase("switch statement", map[string]string{
-			"main.ts": `const x = 1; switch (x) { case 1: console.log("one"); break }`,
-		}),
-		gapCase("optional chaining", map[string]string{
-			"main.ts": `const value = { x: 42 }; console.log(value?.x)`,
-		}),
-		gapCase("nullish coalescing", map[string]string{
-			"main.ts": `const value = null ?? 42; console.log(value)`,
-		}),
-		gapCase("spread", map[string]string{
-			"main.ts": `const values = [1, 2]; const copy = [...values]; console.log(copy.length)`,
-		}),
-		gapCase("rest parameter", map[string]string{
-			"main.ts": `function count(...values: number[]) { return values.length } console.log(count(1, 2))`,
-		}),
-		gapCase("instance class method", map[string]string{
+		}, "42\n"),
+		supportedCase("destructuring", map[string]string{
+			"main.ts": `const [a, b] = [20, 22]; const { x } = { x: 1 }; console.log(a + b, x)`,
+		}, "42 1\n"),
+		supportedCase("switch statement", map[string]string{
+			"main.ts": `let out = ""; switch (2) { case 1: out = out + "a"; break; case 2: out = out + "b"; case 3: out = out + "c"; break; default: out = "d" } console.log(out)`,
+		}, "bc\n"),
+		supportedCase("optional chaining", map[string]string{
+			"main.ts": `const value = { x: 42 }; const none: any = null; console.log(value?.x, none?.x)`,
+		}, "42 undefined\n"),
+		supportedCase("nullish coalescing", map[string]string{
+			"main.ts": `console.log(null ?? 42, 0 ?? 7, undefined ?? 9)`,
+		}, "42 0 9\n"),
+		supportedCase("spread", map[string]string{
+			"main.ts": `const values = [1, 2]; const copy = [0, ...values, 3]; const base = { a: 1 }; const merged = { ...base, b: 2 }; function add(a: number, b: number, c: number) { return a + b + c } console.log(copy.length, copy[2], merged.a, add(...[1, 2, 3]))`,
+		}, "4 2 1 6\n"),
+		supportedCase("rest parameter", map[string]string{
+			"main.ts": `function count(first: number, ...values: number[]) { return first + values.length } console.log(count(40, 1, 2))`,
+		}, "42\n"),
+		supportedCase("instance class method", map[string]string{
 			"main.ts": `class Value { get() { return 42 } } console.log(new Value().get())`,
-		}),
-		gapCase("constructor", map[string]string{
-			"main.ts": `class Value { constructor() {} } console.log(new Value())`,
-		}),
-		gapCase("runtime enum", map[string]string{
-			"main.ts": `enum Answer { Value = 42 } console.log(Answer.Value)`,
-		}),
-		gapCase("export list", map[string]string{
-			"main.ts": `const value = 42; export { value }`,
-		}),
-		gapCase("dynamic import", map[string]string{
+		}, "42\n"),
+		supportedCase("constructor", map[string]string{
+			"main.ts": `class Value { value: number; constructor(value: number) { this.value = value } } console.log(new Value(42).value)`,
+		}, "42\n"),
+		supportedCase("runtime enum", map[string]string{
+			"main.ts": `enum Answer { Zero, Value = 42, Next } console.log(Answer.Zero, Answer.Value, Answer.Next, Answer[42])`,
+		}, "0 42 43 Value\n"),
+		supportedCase("export list", map[string]string{
+			"value.ts": `const value = 42; export { value }`,
+			"main.ts":  `import { value } from "./value.ts"; console.log(value)`,
+		}, "42\n"),
+		supportedCase("dynamic import", map[string]string{
 			"value.ts": `export const value = 42`,
-			"main.ts":  `const loaded = import("./value.ts"); console.log(loaded)`,
-		}),
+			"main.ts":  `const loaded = await import("./value.ts"); console.log(loaded.value)`,
+		}, "42\n"),
 	}
 
 	supported := 0
@@ -167,8 +168,8 @@ console.log(total, calls, label, 7 % 4)
 		})
 	}
 
-	if supported == 0 || gaps == 0 {
-		t.Fatalf("invalid compatibility baseline: supported=%d gaps=%d", supported, gaps)
+	if supported == 0 || gaps != 0 {
+		t.Fatalf("invalid compatibility baseline: supported=%d gaps=%d; canonical gaps must be zero", supported, gaps)
 	}
 	t.Logf("TypeScript compatibility baseline: %d supported fixtures, %d explicit gaps", supported, gaps)
 }

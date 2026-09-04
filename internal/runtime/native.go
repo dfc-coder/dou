@@ -601,6 +601,7 @@ func (f *nativeFrame) call(callee NativeValue, args []NativeValue) (NativeValue,
 			}
 			env.set(name, value)
 		}
+		env.set("arguments", nativeArgumentsValue(args))
 		child := nativeFrame{runtime: f.runtime, module: fn.module, path: fn.path, env: env}
 		return child.execute(fn.code)
 	case NativeBuiltinValue:
@@ -663,6 +664,10 @@ func (f *nativeFrame) callBuiltin(builtin *nativeBuiltin, args []NativeValue) (N
 		return value, err
 	}
 	switch builtin.name {
+	case "__dou_apply":
+		return f.nativeApply(args)
+	case "Object.assign":
+		return nativeObjectAssign(args)
 	case "Error", "TypeError", "RangeError":
 		return f.construct(NativeValue{Kind: NativeBuiltinValue, Builtin: builtin}, args)
 	case "console.log":
@@ -861,6 +866,12 @@ func nativeGlobal(name string) (NativeValue, bool) {
 		return NativeValue{Kind: NativeUndefined}, true
 	case nativeAwaitBuiltinName:
 		return nativeBuiltinValue(nativeAwaitBuiltinName, NativeValue{}), true
+	case "__dou_apply":
+		return nativeBuiltinValue("__dou_apply", NativeValue{}), true
+	case "Object":
+		return nativeObjectValue(map[string]NativeValue{
+			"assign": nativeBuiltinValue("Object.assign", NativeValue{}),
+		}), true
 	case "Error", "TypeError", "RangeError", "String", "Number", "Array", "Promise", "Uint8Array":
 		return nativeBuiltinValue(name, NativeValue{}), true
 	case "console":
