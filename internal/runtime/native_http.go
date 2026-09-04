@@ -13,29 +13,29 @@ import (
 )
 
 const (
-	nativeHTTPDefaultRequestTimeout         = 30 * time.Second
-	nativeHTTPDefaultMaxResponseBodyBytes   = int64(4 << 20)
-	nativeHTTPDefaultMaxRequestBodyBytes    = int64(1 << 20)
-	nativeHTTPDefaultMaxHeaderBytes         = int64(16 << 10)
-	nativeHTTPDefaultReadHeaderTimeout      = 5 * time.Second
-	nativeHTTPDefaultReadTimeout            = 30 * time.Second
-	nativeHTTPDefaultWriteTimeout           = 30 * time.Second
-	nativeHTTPDefaultIdleTimeout            = 65 * time.Second
-	nativeHTTPDefaultShutdownTimeout        = 10 * time.Second
-	nativeHTTPDefaultMaxConcurrentRequests  = int64(1024)
+	nativeHTTPDefaultRequestTimeout        = 30 * time.Second
+	nativeHTTPDefaultMaxResponseBodyBytes  = int64(4 << 20)
+	nativeHTTPDefaultMaxRequestBodyBytes   = int64(1 << 20)
+	nativeHTTPDefaultMaxHeaderBytes        = int64(16 << 10)
+	nativeHTTPDefaultReadHeaderTimeout     = 5 * time.Second
+	nativeHTTPDefaultReadTimeout           = 30 * time.Second
+	nativeHTTPDefaultWriteTimeout          = 30 * time.Second
+	nativeHTTPDefaultIdleTimeout           = 65 * time.Second
+	nativeHTTPDefaultShutdownTimeout       = 10 * time.Second
+	nativeHTTPDefaultMaxConcurrentRequests = int64(1024)
 )
 
 var nativeHTTPClient = newNativeHTTPClient()
 
 type nativeHTTPServer struct {
-	id               int
-	server           *http.Server
-	listener         net.Listener
-	done             chan struct{}
-	admit            chan struct{}
-	maxBodyBytes     int64
-	requestTimeout   time.Duration
-	shutdownTimeout  time.Duration
+	id              int
+	server          *http.Server
+	listener        net.Listener
+	done            chan struct{}
+	admit           chan struct{}
+	maxBodyBytes    int64
+	requestTimeout  time.Duration
+	shutdownTimeout time.Duration
 }
 
 type nativeHTTPIncomingRequest struct {
