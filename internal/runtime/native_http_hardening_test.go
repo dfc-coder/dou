@@ -126,6 +126,35 @@ main()
 	}
 }
 
+func TestNativeHTTPServeShedsOverload(t *testing.T) {
+	program := compileNativeHTTPTest(t, `
+async function handle(request) {
+  await dou.sleep(50)
+  return { status: 200, body: "ok" }
+}
+
+async function main() {
+  const server = dou.http.serve("127.0.0.1:0", handle, {
+    maxConcurrentRequests: 1,
+  })
+  const first = dou.http.request("http://" + server.address + "/a")
+  const second = dou.http.request("http://" + server.address + "/b")
+  const responses = await Promise.all([first, second])
+  console.log(responses[0].status + responses[1].status)
+  await server.close()
+}
+main()
+`)
+
+	var stdout bytes.Buffer
+	if err := RunNative(program, &stdout); err != nil {
+		t.Fatalf("RunNative() error = %v", err)
+	}
+	if got := stdout.String(); got != "703\n" {
+		t.Fatalf("stdout = %q, want one 200 and one 503", got)
+	}
+}
+
 func TestNativeHTTPHardeningOptionsValidateRanges(t *testing.T) {
 	program := compileNativeHTTPTest(t, `
 function handle(request) {
