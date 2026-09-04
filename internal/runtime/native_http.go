@@ -6,15 +6,36 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
+	"time"
 )
 
+const (
+	nativeHTTPDefaultRequestTimeout         = 30 * time.Second
+	nativeHTTPDefaultMaxResponseBodyBytes   = int64(4 << 20)
+	nativeHTTPDefaultMaxRequestBodyBytes    = int64(1 << 20)
+	nativeHTTPDefaultMaxHeaderBytes         = int64(16 << 10)
+	nativeHTTPDefaultReadHeaderTimeout      = 5 * time.Second
+	nativeHTTPDefaultReadTimeout            = 30 * time.Second
+	nativeHTTPDefaultWriteTimeout           = 30 * time.Second
+	nativeHTTPDefaultIdleTimeout            = 65 * time.Second
+	nativeHTTPDefaultShutdownTimeout        = 10 * time.Second
+	nativeHTTPDefaultMaxConcurrentRequests  = int64(1024)
+)
+
+var nativeHTTPClient = newNativeHTTPClient()
+
 type nativeHTTPServer struct {
-	id       int
-	server   *http.Server
-	listener net.Listener
-	done     chan struct{}
+	id               int
+	server           *http.Server
+	listener         net.Listener
+	done             chan struct{}
+	admit            chan struct{}
+	maxBodyBytes     int64
+	requestTimeout   time.Duration
+	shutdownTimeout  time.Duration
 }
 
 type nativeHTTPIncomingRequest struct {
@@ -31,6 +52,34 @@ type nativeHTTPOutgoingResponse struct {
 	body     []byte
 	text     string
 	textBody bool
+}
+
+type nativeHTTPRequestConfig struct {
+	method               string
+	headers              http.Header
+	body                 []byte
+	timeout              time.Duration
+	maxResponseBodyBytes int64
+}
+
+type nativeHTTPServerConfig struct {
+	maxBodyBytes          int64
+	maxHeaderBytes        int
+	readHeaderTimeout     time.Duration
+	readTimeout           time.Duration
+	writeTimeout          time.Duration
+	idleTimeout           time.Duration
+	requestTimeout        time.Duration
+	shutdownTimeout       time.Duration
+	maxConcurrentRequests int
+}
+
+func newNativeHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConns = 256
+	transport.MaxIdleConnsPerHost = 64
+	transport.IdleConnTimeout = 90 * time.Second
+	return &http.Client{Transport: transport}
 }
 
 func nativeHTTPHostValue() NativeValue {
@@ -65,7 +114,7 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 	if err != nil {
 		return NativeValue{}, err
 	}
-	method, headers, body, err := nativeHTTPRequestOptions(args)
+	config, err := nativeHTTPRequestOptions(args)
 	if err != nil {
 		return NativeValue{}, err
 	}
@@ -81,18 +130,25 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 	go func() {
 		defer state.workers.Done()
 
-		var bodyReader io.Reader
-		if body != nil {
-			bodyReader = bytes.NewReader(body)
+		ctx := state.ctx
+		var cancel context.CancelFunc
+		if config.timeout > 0 {
+			ctx, cancel = context.WithTimeout(state.ctx, config.timeout)
+			defer cancel()
 		}
-		req, requestErr := http.NewRequestWithContext(state.ctx, method, url, bodyReader)
-		if requestErr == nil && headers != nil {
-			req.Header = headers
+
+		var bodyReader io.Reader
+		if config.body != nil {
+			bodyReader = bytes.NewReader(config.body)
+		}
+		req, requestErr := http.NewRequestWithContext(ctx, config.method, url, bodyReader)
+		if requestErr == nil && config.headers != nil {
+			req.Header = config.headers
 		}
 
 		var response *http.Response
 		if requestErr == nil {
-			response, requestErr = http.DefaultClient.Do(req)
+			response, requestErr = nativeHTTPClient.Do(req)
 		}
 
 		var responseBody []byte
@@ -100,10 +156,14 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 		status := 0
 		if requestErr == nil {
 			defer response.Body.Close()
-			responseBody, requestErr = io.ReadAll(response.Body)
+			var exceeded bool
+			responseBody, exceeded, requestErr = nativeHTTPReadBounded(response.Body, config.maxResponseBodyBytes)
+			if requestErr == nil && exceeded {
+				requestErr = fmt.Errorf("response body exceeds maxResponseBodyBytes (%d)", config.maxResponseBodyBytes)
+			}
 			if requestErr == nil {
 				status = response.StatusCode
-				responseHeaders = response.Header
+				responseHeaders = response.Header.Clone()
 			}
 		}
 
@@ -120,47 +180,141 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 	return nativePromiseValue(promise), nil
 }
 
-func nativeHTTPRequestOptions(args []NativeValue) (string, http.Header, []byte, error) {
-	method := http.MethodGet
-	var headers http.Header
-	var body []byte
-
+func nativeHTTPRequestOptions(args []NativeValue) (nativeHTTPRequestConfig, error) {
+	config := nativeHTTPRequestConfig{
+		method:               http.MethodGet,
+		timeout:              nativeHTTPDefaultRequestTimeout,
+		maxResponseBodyBytes: nativeHTTPDefaultMaxResponseBodyBytes,
+	}
 	if len(args) < 2 || args[1].Kind == NativeUndefined {
-		return method, nil, nil, nil
+		return config, nil
 	}
 	options := args[1]
 	if options.Kind != NativeObjectValue || options.Object == nil {
-		return "", nil, nil, nativeTypeError("dou.http.request: options must be an object")
+		return nativeHTTPRequestConfig{}, nativeTypeError("dou.http.request: options must be an object")
 	}
 
 	if value, ok := options.Object.get("method"); ok && value.Kind != NativeUndefined {
 		if value.Kind != NativeString {
-			return "", nil, nil, nativeTypeError("dou.http.request: method must be a string")
+			return nativeHTTPRequestConfig{}, nativeTypeError("dou.http.request: method must be a string")
 		}
-		method = value.String
+		config.method = value.String
 	}
 	if value, ok := options.Object.get("headers"); ok && value.Kind != NativeUndefined {
 		parsed, err := nativeHTTPHeadersSnapshot(value, "dou.http.request")
 		if err != nil {
-			return "", nil, nil, err
+			return nativeHTTPRequestConfig{}, err
 		}
-		headers = parsed
+		config.headers = parsed
 	}
 	if value, ok := options.Object.get("body"); ok && value.Kind != NativeUndefined {
 		switch value.Kind {
 		case NativeString:
-			body = []byte(value.String)
+			config.body = []byte(value.String)
 		case NativeUint8ArrayValue:
 			var err error
-			body, err = nativeBytesSnapshot(value, "dou.http.request")
+			config.body, err = nativeBytesSnapshot(value, "dou.http.request")
 			if err != nil {
-				return "", nil, nil, err
+				return nativeHTTPRequestConfig{}, err
 			}
 		default:
-			return "", nil, nil, nativeTypeError("dou.http.request: body must be a string or Uint8Array")
+			return nativeHTTPRequestConfig{}, nativeTypeError("dou.http.request: body must be a string or Uint8Array")
 		}
 	}
-	return method, headers, body, nil
+
+	timeoutMS, err := nativeHTTPIntegerOption(options.Object, "timeoutMs", "dou.http.request", int64(nativeHTTPDefaultRequestTimeout/time.Millisecond), 0)
+	if err != nil {
+		return nativeHTTPRequestConfig{}, err
+	}
+	config.timeout = time.Duration(timeoutMS) * time.Millisecond
+	config.maxResponseBodyBytes, err = nativeHTTPIntegerOption(options.Object, "maxResponseBodyBytes", "dou.http.request", nativeHTTPDefaultMaxResponseBodyBytes, 1)
+	if err != nil {
+		return nativeHTTPRequestConfig{}, err
+	}
+	return config, nil
+}
+
+func nativeHTTPServerOptions(args []NativeValue) (nativeHTTPServerConfig, error) {
+	config := nativeHTTPServerConfig{
+		maxBodyBytes:          nativeHTTPDefaultMaxRequestBodyBytes,
+		maxHeaderBytes:        int(nativeHTTPDefaultMaxHeaderBytes),
+		readHeaderTimeout:     nativeHTTPDefaultReadHeaderTimeout,
+		readTimeout:           nativeHTTPDefaultReadTimeout,
+		writeTimeout:          nativeHTTPDefaultWriteTimeout,
+		idleTimeout:           nativeHTTPDefaultIdleTimeout,
+		requestTimeout:        nativeHTTPDefaultRequestTimeout,
+		shutdownTimeout:       nativeHTTPDefaultShutdownTimeout,
+		maxConcurrentRequests: int(nativeHTTPDefaultMaxConcurrentRequests),
+	}
+	if len(args) < 3 || args[2].Kind == NativeUndefined {
+		return config, nil
+	}
+	options := args[2]
+	if options.Kind != NativeObjectValue || options.Object == nil {
+		return nativeHTTPServerConfig{}, nativeTypeError("dou.http.serve: options must be an object")
+	}
+
+	var err error
+	config.maxBodyBytes, err = nativeHTTPIntegerOption(options.Object, "maxBodyBytes", "dou.http.serve", config.maxBodyBytes, 1)
+	if err != nil {
+		return nativeHTTPServerConfig{}, err
+	}
+	maxHeaderBytes, err := nativeHTTPIntegerOption(options.Object, "maxHeaderBytes", "dou.http.serve", int64(config.maxHeaderBytes), 1)
+	if err != nil {
+		return nativeHTTPServerConfig{}, err
+	}
+	config.maxHeaderBytes = int(maxHeaderBytes)
+	maxConcurrent, err := nativeHTTPIntegerOption(options.Object, "maxConcurrentRequests", "dou.http.serve", int64(config.maxConcurrentRequests), 1)
+	if err != nil {
+		return nativeHTTPServerConfig{}, err
+	}
+	config.maxConcurrentRequests = int(maxConcurrent)
+
+	readHeaderMS, err := nativeHTTPIntegerOption(options.Object, "readHeaderTimeoutMs", "dou.http.serve", int64(config.readHeaderTimeout/time.Millisecond), 0)
+	if err != nil {
+		return nativeHTTPServerConfig{}, err
+	}
+	readMS, err := nativeHTTPIntegerOption(options.Object, "readTimeoutMs", "dou.http.serve", int64(config.readTimeout/time.Millisecond), 0)
+	if err != nil {
+		return nativeHTTPServerConfig{}, err
+	}
+	writeMS, err := nativeHTTPIntegerOption(options.Object, "writeTimeoutMs", "dou.http.serve", int64(config.writeTimeout/time.Millisecond), 0)
+	if err != nil {
+		return nativeHTTPServerConfig{}, err
+	}
+	idleMS, err := nativeHTTPIntegerOption(options.Object, "idleTimeoutMs", "dou.http.serve", int64(config.idleTimeout/time.Millisecond), 0)
+	if err != nil {
+		return nativeHTTPServerConfig{}, err
+	}
+	requestMS, err := nativeHTTPIntegerOption(options.Object, "requestTimeoutMs", "dou.http.serve", int64(config.requestTimeout/time.Millisecond), 0)
+	if err != nil {
+		return nativeHTTPServerConfig{}, err
+	}
+	shutdownMS, err := nativeHTTPIntegerOption(options.Object, "shutdownTimeoutMs", "dou.http.serve", int64(config.shutdownTimeout/time.Millisecond), 0)
+	if err != nil {
+		return nativeHTTPServerConfig{}, err
+	}
+	config.readHeaderTimeout = time.Duration(readHeaderMS) * time.Millisecond
+	config.readTimeout = time.Duration(readMS) * time.Millisecond
+	config.writeTimeout = time.Duration(writeMS) * time.Millisecond
+	config.idleTimeout = time.Duration(idleMS) * time.Millisecond
+	config.requestTimeout = time.Duration(requestMS) * time.Millisecond
+	config.shutdownTimeout = time.Duration(shutdownMS) * time.Millisecond
+	return config, nil
+}
+
+func nativeHTTPIntegerOption(object *nativeObject, name, api string, fallback, minimum int64) (int64, error) {
+	value, ok := object.get(name)
+	if !ok || value.Kind == NativeUndefined {
+		return fallback, nil
+	}
+	if value.Kind != NativeNumber || math.IsNaN(value.Number) || math.IsInf(value.Number, 0) || math.Trunc(value.Number) != value.Number {
+		return 0, nativeTypeError("%s: %s must be an integer", api, name)
+	}
+	if value.Number < float64(minimum) || value.Number > float64(nativeMaxSleepMilliseconds) {
+		return 0, nativeRangeError("%s: %s is out of range", api, name)
+	}
+	return int64(value.Number), nil
 }
 
 func (f *nativeFrame) nativeHTTPServe(args []NativeValue) (NativeValue, error) {
@@ -170,6 +324,10 @@ func (f *nativeFrame) nativeHTTPServe(args []NativeValue) (NativeValue, error) {
 	}
 	if len(args) < 2 || !nativeCallable(args[1]) {
 		return NativeValue{}, nativeTypeError("dou.http.serve: handler must be callable")
+	}
+	config, err := nativeHTTPServerOptions(args)
+	if err != nil {
+		return NativeValue{}, err
 	}
 	if f.runtime.host == nil {
 		return NativeValue{}, fmt.Errorf("%s: native runtime: dou.http.serve without host runtime", f.path)
@@ -184,11 +342,26 @@ func (f *nativeFrame) nativeHTTPServe(args []NativeValue) (NativeValue, error) {
 	state := host.state
 	host.nextHTTPServerID++
 	id := host.nextHTTPServerID
-	serverState := &nativeHTTPServer{id: id, listener: listener, done: make(chan struct{})}
+	serverState := &nativeHTTPServer{
+		id:              id,
+		listener:        listener,
+		done:            make(chan struct{}),
+		admit:           make(chan struct{}, config.maxConcurrentRequests),
+		maxBodyBytes:    config.maxBodyBytes,
+		requestTimeout:  config.requestTimeout,
+		shutdownTimeout: config.shutdownTimeout,
+	}
 	handler := args[1]
-	serverState.server = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		f.handleNativeHTTPRequest(serverState, handler, w, request)
-	})}
+	serverState.server = &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+			f.handleNativeHTTPRequest(serverState, handler, w, request)
+		}),
+		ReadHeaderTimeout: config.readHeaderTimeout,
+		ReadTimeout:       config.readTimeout,
+		WriteTimeout:      config.writeTimeout,
+		IdleTimeout:       config.idleTimeout,
+		MaxHeaderBytes:    config.maxHeaderBytes,
+	}
 	host.httpServers[id] = serverState
 	host.ref()
 
@@ -230,11 +403,27 @@ func (f *nativeFrame) handleNativeHTTPRequest(
 	writer http.ResponseWriter,
 	request *http.Request,
 ) {
+	select {
+	case server.admit <- struct{}{}:
+		defer func() { <-server.admit }()
+	default:
+		writer.Header().Set("Retry-After", "1")
+		http.Error(writer, "server overloaded", http.StatusServiceUnavailable)
+		return
+	}
+
 	var body []byte
-	var err error
 	if request.Body != nil && request.Body != http.NoBody {
-		body, err = io.ReadAll(request.Body)
+		limited := http.MaxBytesReader(writer, request.Body, server.maxBodyBytes)
+		defer limited.Close()
+		var err error
+		body, err = io.ReadAll(limited)
 		if err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				http.Error(writer, "request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
 			http.Error(writer, "invalid request body", http.StatusBadRequest)
 			return
 		}
@@ -244,46 +433,65 @@ func (f *nativeFrame) handleNativeHTTPRequest(
 		method:  request.Method,
 		url:     request.URL.String(),
 		host:    request.Host,
-		headers: request.Header,
+		headers: request.Header.Clone(),
 		body:    body,
 	}
 	result := make(chan nativeHTTPOutgoingResponse, 1)
 
+	requestContext := request.Context()
+	var cancel context.CancelFunc
+	if server.requestTimeout > 0 {
+		requestContext, cancel = context.WithTimeout(requestContext, server.requestTimeout)
+		defer cancel()
+	}
+
 	host := f.runtime.host
 	state := host.state
-	if !state.post(host, func() error {
+	if !state.post(host, func() (taskErr error) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				nativeHTTPDeliver(result, nativeHTTPInternalServerError())
+				taskErr = nil
+			}
+		}()
+		select {
+		case <-requestContext.Done():
+			return nil
+		default:
+		}
+
 		requestValue := nativeHTTPServerRequestValue(incoming)
 		value, callErr := f.call(handler, []NativeValue{requestValue})
 		if callErr != nil {
-			result <- nativeHTTPInternalServerError()
+			nativeHTTPDeliver(result, nativeHTTPInternalServerError())
 			return nil
 		}
 
 		if value.Kind != NativePromiseValue || value.Promise == nil {
-			result <- nativeHTTPResponseFromHandlerValue(value)
+			nativeHTTPDeliver(result, nativeHTTPResponseFromHandlerValue(value))
 			return nil
 		}
 
 		promise := value.Promise
 		if promise.state == nativePromiseFulfilled {
 			promise.handled = true
-			result <- nativeHTTPResponseFromHandlerValue(promise.result)
+			nativeHTTPDeliver(result, nativeHTTPResponseFromHandlerValue(promise.result))
 			return nil
 		}
 		if promise.state == nativePromiseRejected {
 			promise.handled = true
-			result <- nativeHTTPInternalServerError()
+			nativeHTTPDeliver(result, nativeHTTPInternalServerError())
 			return nil
 		}
 
 		f.runtime.observePromise(
 			promise,
 			func(responseValue NativeValue) error {
-				result <- nativeHTTPResponseFromHandlerValue(responseValue)
+				nativeHTTPDeliver(result, nativeHTTPResponseFromHandlerValue(responseValue))
 				return nil
 			},
 			func(reason NativeValue) error {
-				result <- nativeHTTPInternalServerError()
+				nativeHTTPDeliver(result, nativeHTTPInternalServerError())
 				return nil
 			},
 		)
@@ -296,10 +504,21 @@ func (f *nativeFrame) handleNativeHTTPRequest(
 	select {
 	case response := <-result:
 		writeNativeHTTPResponse(writer, response)
+	case <-requestContext.Done():
+		if errors.Is(requestContext.Err(), context.DeadlineExceeded) {
+			http.Error(writer, "request timeout", http.StatusGatewayTimeout)
+		}
 	case <-state.done:
 		http.Error(writer, "runtime unavailable", http.StatusServiceUnavailable)
 	case <-server.done:
 		http.Error(writer, "server closed", http.StatusServiceUnavailable)
+	}
+}
+
+func nativeHTTPDeliver(result chan nativeHTTPOutgoingResponse, response nativeHTTPOutgoingResponse) {
+	select {
+	case result <- response:
+	default:
 	}
 }
 
@@ -332,7 +551,17 @@ func (f *nativeFrame) nativeHTTPServerClose(builtin *nativeBuiltin) (NativeValue
 	state.workers.Add(1)
 	go func() {
 		defer state.workers.Done()
-		closeErr := server.server.Shutdown(context.Background())
+		ctx := context.Background()
+		var cancel context.CancelFunc
+		if server.shutdownTimeout > 0 {
+			ctx, cancel = context.WithTimeout(ctx, server.shutdownTimeout)
+			defer cancel()
+		}
+		closeErr := server.server.Shutdown(ctx)
+		if errors.Is(closeErr, context.DeadlineExceeded) {
+			_ = server.server.Close()
+			closeErr = nil
+		}
 		state.post(host, func() error {
 			defer host.unref()
 			if closeErr != nil {
@@ -344,6 +573,17 @@ func (f *nativeFrame) nativeHTTPServerClose(builtin *nativeBuiltin) (NativeValue
 		})
 	}()
 	return nativePromiseValue(promise), nil
+}
+
+func nativeHTTPReadBounded(reader io.Reader, limit int64) ([]byte, bool, error) {
+	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil {
+		return nil, false, err
+	}
+	if int64(len(data)) > limit {
+		return data[:limit], true, nil
+	}
+	return data, false, nil
 }
 
 func nativeHTTPHeadersSnapshot(value NativeValue, api string) (http.Header, error) {
