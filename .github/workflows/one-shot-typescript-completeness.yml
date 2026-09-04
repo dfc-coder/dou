@@ -25,7 +25,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/dou-tools"
-          GOBIN="$RUNNER_TEMP/dou-tools" go install github.com/microsoft/TypeScript/tsc/cmd/tsc@cf7b9361a33fa0c8e1afa3cf45fde29c9ab23ec0
+          GOTOOLCHAIN=auto GOBIN="$RUNNER_TEMP/dou-tools" go install github.com/microsoft/TypeScript/tsc/cmd/tsc@cf7b9361a33fa0c8e1afa3cf45fde29c9ab23ec0
           echo "DOU_TYPESCRIPT_COMPILER=$RUNNER_TEMP/dou-tools/tsc" >> "$GITHUB_ENV"
       - name: Apply TypeScript completeness runtime cutover
         run: python3 tools/one_shot_complete_ts.py
