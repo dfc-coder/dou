@@ -538,7 +538,7 @@ func (l *completeTypeScriptLowerer) destructure(pattern TypeScriptNode, source E
 			t := l.tmp("binding")
 			selected = CallExpr{Callee: ArrowFunction{Params: []string{t}, Body: []Statement{ReturnStmt{Value: ConditionalExpr{
 				Condition: BinaryExpr{Op: "===", Left: Identifier{Name: t}, Right: UndefinedLiteral{}},
-				Then: fallback, Else: Identifier{Name: t},
+				Then:      fallback, Else: Identifier{Name: t},
 			}}}}, Args: []Expression{selected}}
 		}
 		if target != nil {
@@ -671,7 +671,7 @@ func (l *completeTypeScriptLowerer) lowerParameters(node TypeScriptNode) ([]stri
 			}
 			prelude = append(prelude, IfStmt{
 				Condition: BinaryExpr{Op: "===", Left: Identifier{Name: paramName}, Right: UndefinedLiteral{}},
-				Then: []Statement{ExprStmt{Expr: AssignmentExpr{Target: Identifier{Name: paramName}, Value: fallback}}},
+				Then:      []Statement{ExprStmt{Expr: AssignmentExpr{Target: Identifier{Name: paramName}, Value: fallback}}},
 			})
 		}
 		if binding.Kind != TypeScriptKindIdentifier {
@@ -690,10 +690,10 @@ func (l *completeTypeScriptLowerer) restPrelude(name string, start int) []Statem
 	return []Statement{
 		VarDecl{Name: name, Value: ArrayLiteral{}},
 		ForStmt{
-			Init: []Statement{VarDecl{Name: i, Value: NumberLiteral{Value: float64(start)}}},
+			Init:      []Statement{VarDecl{Name: i, Value: NumberLiteral{Value: float64(start)}}},
 			Condition: BinaryExpr{Op: "<", Left: Identifier{Name: i}, Right: MemberExpr{Object: Identifier{Name: "arguments"}, Property: "length"}},
-			Post: UpdateExpr{Target: Identifier{Name: i}, Delta: 1},
-			Body: []Statement{ExprStmt{Expr: CallExpr{Callee: MemberExpr{Object: Identifier{Name: name}, Property: "push"}, Args: []Expression{IndexExpr{Object: Identifier{Name: "arguments"}, Index: Identifier{Name: i}}}}}},
+			Post:      UpdateExpr{Target: Identifier{Name: i}, Delta: 1},
+			Body:      []Statement{ExprStmt{Expr: CallExpr{Callee: MemberExpr{Object: Identifier{Name: name}, Property: "push"}, Args: []Expression{IndexExpr{Object: Identifier{Name: "arguments"}, Index: Identifier{Name: i}}}}}},
 		},
 	}
 }
@@ -1143,7 +1143,7 @@ func (l *completeTypeScriptLowerer) lowerSwitch(node TypeScriptNode) ([]Statemen
 			}
 			out = append(out, IfStmt{
 				Condition: BinaryExpr{Op: "&&",
-					Left: BinaryExpr{Op: "===", Left: Identifier{Name: startName}, Right: NumberLiteral{Value: -1}},
+					Left:  BinaryExpr{Op: "===", Left: Identifier{Name: startName}, Right: NumberLiteral{Value: -1}},
 					Right: BinaryExpr{Op: "===", Left: Identifier{Name: discName}, Right: caseValue}},
 				Then: []Statement{ExprStmt{Expr: AssignmentExpr{Target: Identifier{Name: startName}, Value: NumberLiteral{Value: float64(i)}}}},
 			})
@@ -1163,14 +1163,14 @@ func (l *completeTypeScriptLowerer) lowerSwitch(node TypeScriptNode) ([]Statemen
 	if defaultIndex >= 0 {
 		out = append(out, IfStmt{
 			Condition: BinaryExpr{Op: "===", Left: Identifier{Name: startName}, Right: NumberLiteral{Value: -1}},
-			Then: []Statement{ExprStmt{Expr: AssignmentExpr{Target: Identifier{Name: startName}, Value: NumberLiteral{Value: float64(defaultIndex)}}}},
+			Then:      []Statement{ExprStmt{Expr: AssignmentExpr{Target: Identifier{Name: startName}, Value: NumberLiteral{Value: float64(defaultIndex)}}}},
 		})
 	}
 	loopBody := []Statement{}
 	for i, clause := range lowered {
 		loopBody = append(loopBody, IfStmt{
 			Condition: BinaryExpr{Op: "&&",
-				Left: BinaryExpr{Op: "!==", Left: Identifier{Name: startName}, Right: NumberLiteral{Value: -1}},
+				Left:  BinaryExpr{Op: "!==", Left: Identifier{Name: startName}, Right: NumberLiteral{Value: -1}},
 				Right: BinaryExpr{Op: "<=", Left: Identifier{Name: startName}, Right: NumberLiteral{Value: float64(i)}}},
 			Then: clause.body,
 		})
@@ -1367,7 +1367,7 @@ func (l *completeTypeScriptLowerer) lowerBinary(node TypeScriptNode) (Expression
 		id := Identifier{Name: name}
 		return CallExpr{Callee: ArrowFunction{Params: []string{name}, Body: []Statement{ReturnStmt{Value: ConditionalExpr{
 			Condition: BinaryExpr{Op: "||", Left: BinaryExpr{Op: "===", Left: id, Right: NullLiteral{}}, Right: BinaryExpr{Op: "===", Left: id, Right: UndefinedLiteral{}}},
-			Then: right, Else: id,
+			Then:      right, Else: id,
 		}}}}, Args: []Expression{left}}, nil
 	}
 	if op == "=" {
@@ -1450,7 +1450,7 @@ func (l *completeTypeScriptLowerer) optionalValue(value Expression, use func(Exp
 	id := Identifier{Name: name}
 	return CallExpr{Callee: ArrowFunction{Params: []string{name}, Body: []Statement{ReturnStmt{Value: ConditionalExpr{
 		Condition: BinaryExpr{Op: "||", Left: BinaryExpr{Op: "===", Left: id, Right: NullLiteral{}}, Right: BinaryExpr{Op: "===", Left: id, Right: UndefinedLiteral{}}},
-		Then: UndefinedLiteral{}, Else: use(id),
+		Then:      UndefinedLiteral{}, Else: use(id),
 	}}}}, Args: []Expression{value}}
 }
 
@@ -1594,10 +1594,10 @@ func (l *completeTypeScriptLowerer) buildSpreadArray(parts []Expression) Express
 			i := l.tmp("spread_i")
 			body = append(body, VarDecl{Name: source, Value: marker.Properties[0].Value})
 			body = append(body, ForStmt{
-				Init: []Statement{VarDecl{Name: i, Value: NumberLiteral{Value: 0}}},
+				Init:      []Statement{VarDecl{Name: i, Value: NumberLiteral{Value: 0}}},
 				Condition: BinaryExpr{Op: "<", Left: Identifier{Name: i}, Right: MemberExpr{Object: Identifier{Name: source}, Property: "length"}},
-				Post: UpdateExpr{Target: Identifier{Name: i}, Delta: 1},
-				Body: []Statement{ExprStmt{Expr: CallExpr{Callee: MemberExpr{Object: Identifier{Name: out}, Property: "push"}, Args: []Expression{IndexExpr{Object: Identifier{Name: source}, Index: Identifier{Name: i}}}}}},
+				Post:      UpdateExpr{Target: Identifier{Name: i}, Delta: 1},
+				Body:      []Statement{ExprStmt{Expr: CallExpr{Callee: MemberExpr{Object: Identifier{Name: out}, Property: "push"}, Args: []Expression{IndexExpr{Object: Identifier{Name: source}, Index: Identifier{Name: i}}}}}},
 			})
 		} else {
 			body = append(body, ExprStmt{Expr: CallExpr{Callee: MemberExpr{Object: Identifier{Name: out}, Property: "push"}, Args: []Expression{part}}})
