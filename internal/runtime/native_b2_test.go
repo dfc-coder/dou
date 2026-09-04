@@ -54,6 +54,15 @@ func TestB2ShapesAreSharedAcrossEquivalentObjects(t *testing.T) {
 	if second.shape != oldShape {
 		t.Fatal("shape transition mutated shared old shape")
 	}
+
+	third := newNativeObjectOrdered(
+		[]string{"id", "name"},
+		[]NativeValue{{Kind: NativeNumber, Number: 3}, {Kind: NativeString, String: "Lin"}},
+	)
+	third.set("active", NativeValue{Kind: NativeBoolean, Boolean: false})
+	if third.shape != first.shape {
+		t.Fatal("equivalent hidden-class transition was not reused")
+	}
 }
 
 func TestB2ObjectSlotsUseFourByteValues(t *testing.T) {
@@ -81,8 +90,8 @@ func TestB2ObjectStableBoxedWritesReuseStorage(t *testing.T) {
 		[]string{"name"},
 		[]NativeValue{{Kind: NativeString, String: "Ada"}},
 	)
-	if object.heap == nil || len(object.heap.boxes) != 1 {
-		t.Fatalf("initial compact heap = %#v", object.heap)
+	if len(object.heap.boxes) != 1 {
+		t.Fatalf("initial compact heap boxes = %d, want 1", len(object.heap.boxes))
 	}
 	for i := 0; i < 1000; i++ {
 		object.set("name", NativeValue{Kind: NativeString, String: "Grace"})
@@ -96,7 +105,7 @@ func TestB2ObjectStableBoxedWritesReuseStorage(t *testing.T) {
 	}
 }
 
-func TestB2SmallShapeSlotLookup(t *testing.T) {
+func TestB2ShapeLookupUsesCanonicalIndex(t *testing.T) {
 	shape := nativeShapeFor([]string{"id", "name", "active"})
 	if slot, ok := shape.slot("name"); !ok || slot != 1 {
 		t.Fatalf("shape.slot(name) = %d, %v; want 1, true", slot, ok)
