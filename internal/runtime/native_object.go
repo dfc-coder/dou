@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 )
 
+const nativeInlineObjectSlots = 8
+
 type nativeShape struct {
 	id    uint32
 	names []string
@@ -23,9 +25,10 @@ type nativeShapeTransitionKey struct {
 }
 
 type nativeObject struct {
-	shape *nativeShape
-	slots []Value
-	heap  compactHeap
+	shape  *nativeShape
+	inline [nativeInlineObjectSlots]Value
+	out    []Value
+	heap   compactHeap
 }
 
 var (
@@ -108,8 +111,8 @@ func (s *nativeShape) slot(name string) (int, bool) {
 	if s == nil {
 		return 0, false
 	}
-	// The miss path uses Go's optimized string hash table. Hot property sites
-	// are intended to resolve to a shape/slot pair and bypass this lookup.
+	// Go's string map is the cold/miss path. Repeated hot property access can
+	// later specialize to a shape/slot pair without changing object storage.
 	index, ok := s.index[name]
 	return index, ok
 }
@@ -150,9 +153,9 @@ func newNativeObjectOrdered(names []string, values []NativeValue) *nativeObject 
 	if len(names) != len(values) {
 		panic("native runtime: object shape/value length mismatch")
 	}
-	object := &nativeObject{
-		shape: nativeShapeFor(names),
-		slots: make([]Value, len(values)),
+	object := &nativeObject{shape: nativeShapeFor(names)}
+	if len(values) > nativeInlineObjectSlots {
+		object.out = make([]Value, len(values))
 	}
 
 	boxed := 0
@@ -170,13 +173,50 @@ func newNativeObjectOrdered(names []string, values []NativeValue) *nativeObject 
 		if err != nil {
 			panic(err)
 		}
-		object.slots[i] = compact
+		object.setCompactSlot(i, compact)
 	}
 	return object
 }
 
 func nativeObjectValue(entries map[string]NativeValue) NativeValue {
 	return NativeValue{Kind: NativeObjectValue, Object: newNativeObject(entries)}
+}
+
+func (o *nativeObject) compactSlot(index int) (Value, bool) {
+	if o == nil || index < 0 || index >= o.len() {
+		return 0, false
+	}
+	if len(o.out) == 0 {
+		return o.inline[index], true
+	}
+	return o.out[index], true
+}
+
+func (o *nativeObject) setCompactSlot(index int, value Value) bool {
+	if o == nil || index < 0 || index >= o.len() {
+		return false
+	}
+	if len(o.out) == 0 {
+		o.inline[index] = value
+		return true
+	}
+	o.out[index] = value
+	return true
+}
+
+func (o *nativeObject) appendCompactSlot(value Value) {
+	oldLen := o.len()
+	if oldLen < nativeInlineObjectSlots && len(o.out) == 0 {
+		o.inline[oldLen] = value
+		return
+	}
+	if oldLen == nativeInlineObjectSlots && len(o.out) == 0 {
+		o.out = make([]Value, oldLen+1)
+		copy(o.out, o.inline[:])
+		o.out[oldLen] = value
+		return
+	}
+	o.out = append(o.out, value)
 }
 
 func (o *nativeObject) get(name string) (NativeValue, bool) {
@@ -191,10 +231,11 @@ func (o *nativeObject) get(name string) (NativeValue, bool) {
 }
 
 func (o *nativeObject) getSlot(index int) (NativeValue, bool) {
-	if o == nil || index < 0 || index >= len(o.slots) {
+	compact, ok := o.compactSlot(index)
+	if !ok {
 		return NativeValue{}, false
 	}
-	return decodeCompactOwned(&o.heap, o.slots[index])
+	return decodeCompactOwned(&o.heap, compact)
 }
 
 func (o *nativeObject) set(name string, value NativeValue) {
@@ -203,11 +244,12 @@ func (o *nativeObject) set(name string, value NativeValue) {
 	}
 	if o.shape != nil {
 		if index, ok := o.shape.slot(name); ok {
-			compact, err := o.heap.replace(o.slots[index], value)
+			old, _ := o.compactSlot(index)
+			compact, err := o.heap.replace(old, value)
 			if err != nil {
 				panic(err)
 			}
-			o.slots[index] = compact
+			o.setCompactSlot(index, compact)
 			return
 		}
 	}
@@ -216,15 +258,15 @@ func (o *nativeObject) set(name string, value NativeValue) {
 	if err != nil {
 		panic(err)
 	}
+	o.appendCompactSlot(compact)
 	o.shape = o.shape.transition(name)
-	o.slots = append(o.slots, compact)
 }
 
 func (o *nativeObject) len() int {
-	if o == nil {
+	if o == nil || o.shape == nil {
 		return 0
 	}
-	return len(o.slots)
+	return len(o.shape.names)
 }
 
 func (o *nativeObject) rangeValues(fn func(string, NativeValue) bool) {
@@ -232,10 +274,7 @@ func (o *nativeObject) rangeValues(fn func(string, NativeValue) bool) {
 		return
 	}
 	for i, name := range o.shape.names {
-		if i >= len(o.slots) {
-			return
-		}
-		value, ok := decodeCompactOwned(&o.heap, o.slots[i])
+		value, ok := o.getSlot(i)
 		if !ok || !fn(name, value) {
 			return
 		}
