@@ -1,0 +1,52 @@
+name: one-shot-ts-expansion
+
+on:
+  push:
+    branches:
+      - feat/typescript-completeness
+
+permissions:
+  contents: write
+
+jobs:
+  expand:
+    runs-on: ubuntu-24.04
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/typescript-completeness
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version: 1.25.x
+      - name: Install pinned Microsoft native TypeScript frontend
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/dou-tools"
+          GOTOOLCHAIN=auto GOBIN="$RUNNER_TEMP/dou-tools" go install github.com/microsoft/TypeScript/tsc/cmd/tsc@cf7b9361a33fa0c8e1afa3cf45fde29c9ab23ec0
+          echo "DOU_TYPESCRIPT_COMPILER=$RUNNER_TEMP/dou-tools/tsc" >> "$GITHUB_ENV"
+      - name: Apply extended TypeScript normalization
+        run: python3 tools/one_shot_expand_ts.py
+      - name: Format
+        run: gofmt -w internal/frontend/typescript_complete.go internal/frontend/typescript_extended.go internal/frontend/typescript_kinds_extended.go internal/runtime/native.go internal/runtime/typescript_complete_runtime.go internal/compatibility/typescript_extended_test.go
+      - name: Verify format
+        run: test -z "$(gofmt -l .)"
+      - name: Test
+        run: go test ./...
+      - name: Canonical compatibility
+        run: go test ./internal/compatibility -run 'TestTypeScript(CompatibilityBaseline|ExtendedRuntimeContract)' -v
+      - name: Race detector
+        run: go test -race ./...
+      - name: Pure Go build
+        run: CGO_ENABLED=0 go build ./cmd/dou
+      - name: Commit successful expansion
+        shell: bash
+        run: |
+          rm -f .github/workflows/one-shot-ts-expansion.yml tools/one_shot_expand_ts.py
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "feat(ts): expand core runtime syntax coverage"
+          git push origin HEAD:feat/typescript-completeness
