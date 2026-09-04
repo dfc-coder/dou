@@ -29,6 +29,19 @@ jobs:
           echo "DOU_TYPESCRIPT_COMPILER=$RUNNER_TEMP/dou-tools/tsc" >> "$GITHUB_ENV"
       - name: Apply TypeScript completeness runtime cutover
         run: python3 tools/one_shot_complete_ts.py
+      - name: Require zero canonical gaps
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("internal/compatibility/typescript_test.go")
+          s = p.read_text()
+          old = '''\tif supported == 0 || gaps == 0 {\n\t\tt.Fatalf("invalid compatibility baseline: supported=%d gaps=%d", supported, gaps)\n\t}\n'''
+          new = '''\tif supported == 0 || gaps != 0 {\n\t\tt.Fatalf("invalid compatibility baseline: supported=%d gaps=%d; canonical gaps must be zero", supported, gaps)\n\t}\n'''
+          if old not in s:
+              raise SystemExit("compatibility invariant anchor missing")
+          p.write_text(s.replace(old, new, 1))
+          PY
       - name: Format
         run: gofmt -w internal/runtime/native.go internal/runtime/native_async.go internal/runtime/typescript_complete_runtime.go internal/compatibility/typescript_test.go
       - name: Verify format
