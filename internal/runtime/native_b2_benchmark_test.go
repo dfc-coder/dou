@@ -58,6 +58,35 @@ func BenchmarkB2ShapeDirectSlotLoad(b *testing.B) {
 	}
 }
 
+func BenchmarkB2SmallObjectConstruction(b *testing.B) {
+	names := []string{"id", "name", "active"}
+	values := []NativeValue{
+		{Kind: NativeNumber, Number: 1},
+		{Kind: NativeString, String: "Ada"},
+		{Kind: NativeBoolean, Boolean: true},
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		object := newNativeObjectOrdered(names, values)
+		if len(object.out) != 0 {
+			b.Fatal("small object spilled out of inline storage")
+		}
+	}
+}
+
+func BenchmarkB2HiddenClassTransition(b *testing.B) {
+	shape := nativeShapeFor([]string{"id", "name"})
+	// Warm the transition cache: the benchmark measures steady-state hidden
+	// class reuse, which is the path exercised by repeated request objects.
+	_ = shape.transition("active")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = shape.transition("active")
+	}
+}
+
 func BenchmarkB2CompactObjectStableWrite(b *testing.B) {
 	object := newNativeObjectOrdered(
 		[]string{"name"},
