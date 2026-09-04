@@ -24,6 +24,8 @@ type DouHttpRequestOptions = {
   method?: string
   headers?: DouHttpHeaders
   body?: string | Uint8Array
+  timeoutMs?: number
+  maxResponseBodyBytes?: number
 }
 
 type DouHttpResponse = {
@@ -44,6 +46,18 @@ type DouHttpServerResponse = {
   status?: number
   headers?: DouHttpHeaders
   body?: string | Uint8Array
+}
+
+type DouHttpServeOptions = {
+  maxBodyBytes?: number
+  maxHeaderBytes?: number
+  readHeaderTimeoutMs?: number
+  readTimeoutMs?: number
+  writeTimeoutMs?: number
+  idleTimeoutMs?: number
+  requestTimeoutMs?: number
+  shutdownTimeoutMs?: number
+  maxConcurrentRequests?: number
 }
 
 type DouHttpServer = {
@@ -105,6 +119,7 @@ declare var dou: {
     serve(
       address: string,
       handler: (request: DouHttpServerRequest) => DouHttpServerResponse | Promise<DouHttpServerResponse>,
+      options?: DouHttpServeOptions,
     ): DouHttpServer
   }
 }
