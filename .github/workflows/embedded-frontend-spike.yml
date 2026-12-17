@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - research/embed-native-typescript-frontend
+      - research/typescript-api-v10
   workflow_dispatch:
 
 permissions:
@@ -12,15 +13,26 @@ permissions:
 jobs:
   embedded-program:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '1.26.x'
+            revision: '141c86e9c45882a6a34fffd606e40758301844c1'
+          - version: '1.27.x'
+            revision: 'b27de704ac91b34e5632eb5115c774dd9bc36cb9'
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.26.x'
+          go-version: ${{ matrix.version }}
           cache: false
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - run: bash -n experiments/embedded-frontend/run.sh
-      - run: bash experiments/embedded-frontend/run.sh
+      - name: Validate pinned compiler revision
+        env:
+          REVISION: ${{ matrix.revision }}
+        run: bash experiments/embedded-frontend/run.sh "$REVISION"
