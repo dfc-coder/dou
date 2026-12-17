@@ -2,10 +2,10 @@
 
 **Status:** Canonical  
 **Authority:** Normative for all Dou design work  
-**Applies to:** BDDs, SDDs, ADRs, APIs, runtime, tooling, and architectural changes  
+**Applies to:** BDDs, SDDs, ADRs, APIs, runtime, tooling, frontend/compiler work, and architectural changes  
 **Principle:** One runtime. One way.
 
-> This guide is design law for Dou. Any BDD or SDD that does not apply it explicitly is incomplete.
+> This guide is design law for Dou. Any design that conflicts with it must be corrected explicitly before implementation continues.
 
 ## 1. Mandatory question
 
@@ -13,80 +13,106 @@ Every Dou BDD and SDD MUST explicitly answer:
 
 > **How would the creators of Go do it?**
 
-This is not a decorative question or an appeal to authority. It is a design filter that forces us toward solutions that are simple, explicit, composable, and easy to reason about.
+This is a design filter, not an attribution of a specific Dou decision to the Go team.
 
-The answer MUST distinguish between:
+Every answer must distinguish documented Go principles from the concrete Dou design inference.
 
-1. **Documented Go principle:** behavior or philosophy supported by official Go documentation, blog posts, talks, or source code.
-2. **Design inference:** a reasonable conclusion for Dou derived from those principles.
+## 2. Native-TypeScript invariant
 
-We must never attribute a concrete decision to Rob Pike, Russ Cox, Ken Thompson, Robert Griesemer, or the Go team unless they actually expressed it.
-
-### 1.1 Design authority and human review
-
-The Design Law must resolve design decisions whenever the available evidence and current requirement are sufficient.
+The canonical Dou path is:
 
 ```text
-current requirement
-      ↓
-documented evidence
-      ↓
-Design Law
-      ↓
-one derived Dou decision
-      ↓
-human review of fidelity
+TypeScript
+   ↓
+Microsoft native TypeScript frontend
+   ↓
+Dou lowering
+   ↓
+Dou runtime
+   ↓
+Go / OS
 ```
 
-Rules:
+A design must not make any of the following part of Dou's execution model:
 
-- A BDD or SDD MUST NOT delegate an architectural choice to the human reviewer when one option is clearly preferred by the Thesis and this Design Law.
-- The document must make that decision, explain the documented evidence, and label the Dou-specific inference explicitly.
-- Human review validates that the milestone objective is correct and that the derived design faithfully applies the Thesis and Design Law.
-- Human review may reject a design because the evidence was misread, a requirement is wrong, or the result violates the law; it is not a menu for choosing architecture by preference.
-- Multiple unresolved alternatives are allowed only when the available evidence genuinely cannot distinguish them or when a real external product requirement is missing. The document must explain why the decision cannot yet be derived, and the design is not ready for acceptance while that uncertainty remains.
-- Review gates must therefore distinguish **derived design decisions** from **acceptance of the document as a whole**.
+```text
+JavaScript generation for execution
+JavaScript as an execution intermediate
+JavaScript AST as the runtime program model
+a JavaScript engine
+a JavaScript runtime
+Node.js as an execution dependency
+```
 
-## 2. Decision rule
+The Microsoft native TypeScript frontend is a compiler/frontend dependency, not an execution backend. It must never be used by Dou to generate JavaScript for execution.
+
+There is no JavaScript fallback, engine selector or dual runtime.
+
+## 3. Full TypeScript compatibility law
+
+TypeScript is the language contract. Dou does not intentionally define a smaller TypeScript dialect.
+
+> **If the declared TypeScript version accepts a construct, that construct belongs to Dou's compatibility target.**
+
+An unsupported valid TypeScript construct is a parser/lowering/runtime implementation gap. It must not be reframed as a product restriction merely because the current implementation lacks it.
+
+This applies separately to:
+
+```text
+syntax
+semantic/type information
+runtime behavior
+module behavior
+```
+
+The official TypeScript frontend owns grammar. Dou must not maintain a second permanent TypeScript grammar.
+
+Tests measure implemented compatibility. They do not define the boundaries of the TypeScript language.
+
+## 4. Decision rule
 
 When several solutions are technically valid, Dou prefers, in this order:
 
 ```text
-simplest solution that completely solves the problem
+simplest solution that completely solves the current problem
         ↓
 standard Go primitives
         ↓
+reuse the authoritative language implementation
+        ↓
 explicit composition
         ↓
-abstraction only after the need exists
+small concrete data structures
+        ↓
+abstraction only after a second real need exists
         ↓
 one obvious path
 ```
 
-If the most flexible technical solution and the solution most aligned with Go philosophy differ, Dou chooses the latter by default.
+A deviation is accepted only for correctness, safety, required compatibility, demonstrated performance, or a real external constraint.
 
-A deviation is accepted only for a concrete, measurable reason: correctness, safety, required compatibility, demonstrated performance, or a real external constraint.
+## 5. Mandatory design checklist
 
-## 3. Mandatory design checklist
+Every BDD/SDD must answer:
 
-Every BDD/SDD MUST answer:
+1. What is the smallest complete behavior required now?
+2. What is the simplest implementation that satisfies it?
+3. Can Go or the standard library solve the host/runtime part directly?
+4. Is TypeScript-language behavior delegated to the authoritative TypeScript frontend rather than reimplemented unnecessarily?
+5. Does each new abstraction answer a current need?
+6. Is there one preferred native path?
+7. Are expected failures represented explicitly?
+8. Is `panic` reserved for broken internal invariants?
+9. Are ownership, concurrency, and lifecycle visible?
+10. Are state and dependencies visible?
+11. Does the design preserve the native-TypeScript invariant?
+12. Does it preserve valid TypeScript instead of creating a Dou dialect?
+13. Are optimizations justified by measurements or required semantics?
+14. What complexity can be removed while preserving the requirement?
 
-1. What is the simplest solution that completely solves the problem?
-2. Can we solve it directly with Go or its standard library?
-3. Does the proposed abstraction answer a current need or a hypothetical future need?
-4. Is there one clear way to perform the operation?
-5. Are expected failures represented as `error`?
-6. Is `panic` reserved for broken invariants or internal bugs?
-7. Do interfaces exist because there is real interchangeable behavior?
-8. Are ownership, concurrency, and lifecycle explicit?
-9. Are state and dependencies visible?
-10. Can the main flow be followed without unnecessary factories, managers, providers, registries, or adapters?
-11. Are we using Go's natural strengths instead of copying the architecture of Node, Bun, Bento, or another runtime?
-12. What complexity would a Go team reviewer likely ask us to remove?
+## 6. Law of simplicity
 
-## 4. Law of simplicity
-
-Dou does not introduce an abstraction to protect itself from a hypothetical future.
+Dou does not introduce architecture to protect itself from hypothetical future requirements.
 
 ```text
 current need
@@ -101,228 +127,208 @@ only then evaluate abstraction
 Rejected by default:
 
 ```text
-Factory with no real alternative constructions
-Manager with no real lifecycle to manage
-Provider used only as unnecessary indirection
+Factory with one construction
+Manager with no real lifecycle
+Provider used only as indirection
 Registry with one implementation
 Strategy with one strategy
-Adapter around a dependency Dou deliberately chose
-Interface defined before real substitution exists
+Engine interface with one engine
+compiler pipeline framework with one path
+optimizer with no measured bottleneck
 ```
 
-A small interface can be correct when it naturally emerges from composition, testability, or genuinely interchangeable behavior. Interfaces are not forbidden; speculative interfaces are.
+A real external boundary such as the Microsoft TypeScript compiler API may be isolated in its owning package without inventing a generic frontend registry.
 
-## 5. Law of errors
+## 7. Law of TypeScript semantics
 
-Dou classifies failures into three categories:
-
-```text
-expected Go failure      → error
-host failure inside JS   → JavaScript exception
-broken internal invariant→ panic
-```
-
-Examples:
-
-```text
-missing file             → error
-invalid TypeScript       → error
-initialization failure   → error
-throw new Error()        → JavaScript exception propagated as error
-console.log write failure→ JavaScript exception
-Unref without Ref        → panic
-```
+Native execution does not grant permission to silently change TypeScript semantics.
 
 Rules:
 
-- Never ignore an `error` without an explicit reason.
-- Do not use `panic` for normal control flow.
-- Do not add a global `recover` that converts internal bugs into ordinary errors.
-- A broken invariant should fail visibly.
+- valid syntax in the declared TypeScript version belongs to Dou's target;
+- type annotations can be retained without automatically becoming runtime assertions;
+- semantic type-check rejection requires an explicit product decision;
+- runtime constructs must preserve TypeScript-observable behavior;
+- top-level await is a TypeScript runtime construct and is evaluated natively by Dou;
+- a faster implementation that changes behavior is not an optimization.
 
-## 6. Law of concurrency
+If static type information is later used for optimization, the optimized path must remain behaviorally equivalent to the accepted program semantics.
 
-Concurrency must have visible ownership.
+## 8. Law of frontend ownership
 
-It is not enough for code to be race-free; it must be possible to explain who owns each resource and where it may be touched.
+Microsoft owns TypeScript grammar, AST/program structure, diagnostics and type-system behavior.
 
-For Goja in Dou:
+Dou owns the boundary from TypeScript program information to Dou execution.
+
+During the current transition:
 
 ```text
-Go may be concurrent.
-One Goja instance may not.
-Dou serializes all Goja access through a single owner.
+Microsoft native API  → syntax authority
+Dou bootstrap parser  → temporary lowering bridge
 ```
 
-Concurrency is designed with small primitives and explicit responsibilities. Channels, mutexes, goroutines, and atomics are used for concrete needs, not as architectural decoration.
+Target:
 
-## 7. Law of dependencies
+```text
+Microsoft native API / Go API
+          ↓
+official AST/program information
+          ↓
+Dou lowering
+```
+
+The bootstrap parser must not become a permanent second TypeScript implementation. New syntax gaps should drive the official AST bridge, not an endless list of hand-written grammar patches.
+
+## 9. Law of executable representation
+
+Dou may use an internal executable representation because execution, suspension, continuation and future optimization require concrete runtime state.
+
+The representation must be:
+
+- owned by Dou;
+- non-JavaScript;
+- private to the implementation;
+- explicit enough to test and reason about;
+- independent of how the TypeScript frontend is transported.
+
+Replacing TypeScript IPC with a future direct Go API must not require a runtime rewrite.
+
+## 10. Law of dependencies
 
 Dependencies must be visible and justified.
 
-Before adding one, ask:
+A dependency is acceptable when it removes substantially more complexity than it adds and preserves Dou's architectural invariant.
+
+The Microsoft native TypeScript compiler qualifies because maintaining the complete TypeScript grammar and checker independently would duplicate the language implementation.
+
+Because the API is not yet stable, Dou MUST:
 
 ```text
-Does Go/stdlib already solve this well enough?
-Does the dependency remove more complexity than it introduces?
-Could it accidentally become Dou's architecture?
+pin an exact upstream revision
+isolate protocol code under internal/frontend
+run compatibility tests before upgrading
+avoid leaking API handles into module/runtime packages
+never request JavaScript emit for execution
 ```
 
-An implementation dependency must not automatically become Dou's conceptual model.
+API instability is managed by the boundary; it is not a reason to reimplement TypeScript.
 
-M0 example:
+CI must continue rejecting JavaScript-execution dependency families.
+
+## 11. Law of ownership and concurrency
+
+Concurrency must have visible ownership.
 
 ```text
-esbuild = temporary lowering implementation
-Goja    = deliberately chosen engine
-Dou     = owner of the runtime and its model
+Go host work may be concurrent.
+Dou program execution has explicit ownership.
+Host results return through the runtime boundary.
 ```
 
-## 8. Law of one path
+Worker goroutines may perform host work and carry pure Go data. They must not execute or mutate runtime-owned TypeScript program state directly.
 
-A native Dou feature should have one preferred and obvious way to use it.
+## 12. Law of async behavior
 
-Before adding a second path, we must demonstrate that the first cannot satisfy an important real case.
+Async semantics exposed by TypeScript belong to Dou's runtime.
 
-External compatibility may exist, but it must not define the native architecture.
-
-> Compatibility is a feature. It is not the architecture.
-
-## 9. Law of traceability
-
-A developer who knows Go should be able to follow the primary path of a feature without first reconstructing a private framework.
-
-Design should favor:
-
-- concrete names;
-- early returns;
-- explicit errors;
-- packages with recognizable responsibilities;
-- local state when possible;
-- few layers of indirection;
-- comments that explain why, not what the code already says.
-
-If explaining the flow requires explaining the framework we invented first, the design needs simplification.
-
-## 10. Rule for studying other runtimes
-
-Dou may study Bento, Node, Deno, Bun, Goja, QuickJS, and other projects to understand mechanisms.
-
-The correct question is:
-
-> What problem does this mechanism solve?
-
-Not:
-
-> How do we copy this architecture?
-
-Canonical rule:
-
-> **Study mechanisms, not decisions.**
-
-Every adopted mechanism must be justified again from Dou's needs and this Design Law.
-
-## 11. Mandatory BDD section
-
-Every BDD MUST contain at least:
-
-```markdown
-## How would the creators of Go do it?
-
-### Applicable principles
-- ...
-
-### Application to this behavior
-- ...
-
-### Complexity we avoid
-- ...
-
-### Deviations
-- None.
-```
-
-A BDD must verify not only that a feature works, but also observable properties that preserve the simple model: one path, clear errors, no unnecessary external dependencies, and explicit boundaries where relevant.
-
-## 12. Mandatory SDD section
-
-Every SDD MUST contain at least:
-
-```markdown
-## How would the creators of Go do it?
-
-### Technically possible solution
-...
-
-### Go-aligned solution
-...
-
-### Dou decision
-...
-
-### What we are deliberately NOT building
-...
-
-### Evidence
-- Documented principle: ...
-- Dou inference: ...
-
-### Deviations and justification
-- None.
-```
-
-The SDD must explicitly show the difference between what we **can** build and what we **should** build.
-
-## 13. Deviation rule
-
-Any deviation from this guide must be documented in the same document that proposes it.
-
-It must include:
+That includes:
 
 ```text
-rule being deviated from
-concrete reason
-simple alternative rejected
-complexity cost accepted
-criterion that would allow the deviation to be removed later
+Promise state
+microtasks / continuations
+async functions
+await
+top-level await
+async module evaluation
+host-work liveness and cancellation
 ```
 
-"For flexibility," "just in case," "for the future," or "because other runtimes do it" are not sufficient justifications.
+A module suspended by top-level await must complete before a dependent module is evaluated.
 
-## 14. Design Definition of Done
+Do not add a general scheduler framework when a small queue plus Go primitives solves the required semantics.
 
-A Dou design is not ready for implementation until:
+## 13. Law of errors
+
+Dou classifies failures by ownership:
 
 ```text
-[ ] answers: How would the creators of Go do it?
-[ ] distinguishes documented evidence from inference
-[ ] identifies the simplest complete solution
-[ ] justifies every new abstraction
-[ ] justifies every new dependency
-[ ] defines ownership and lifecycle when concurrency exists
-[ ] defines expected failures vs invariants
-[ ] preserves one preferred native path
-[ ] explicitly states what is NOT being built
-[ ] documents every deviation
-[ ] explains the main flow end-to-end
-[ ] derives architecture decisions instead of delegating resolvable choices to human preference
-[ ] human review validates fidelity to the Thesis and Design Law
+TypeScript frontend / build / host failure → error
+program/runtime failure                   → Dou runtime error / propagated error
+broken internal invariant                 → panic
 ```
 
-## 15. Precedence
+Diagnostics should preserve source identity. Internal compiler protocol errors must be presented as frontend errors, not Go panics.
 
-This Design Law takes precedence over accidental decisions in earlier implementations.
+## 14. Law of one path
 
-If a BDD, SDD, README, existing code, or external reference conflicts with this guide, the conflict must be resolved explicitly before extending that design.
+A Dou feature has one native way to work.
 
-The law does not replace technical evidence. It organizes it.
+The frontend has one authoritative TypeScript source: Microsoft TypeScript. The runtime has one Dou execution implementation.
 
-## 16. Final rule
+Do not introduce:
 
-Before approving a new piece of Dou architecture, ask one final question:
+```text
+--engine
+--backend
+--frontend
+JavaScript fallback
+legacy parser mode
+compatibility runtime
+```
 
-> **What can we remove and still solve the problem correctly?**
+The temporary lowering parser is migration code, not a selectable product path.
 
-If something can be removed without losing required capability, there must be a strong reason to keep it.
+## 15. Package discipline
 
-**One runtime. One way.**
+The preferred responsibilities are:
+
+```text
+internal/frontend   Microsoft TypeScript API boundary and frontend translation
+internal/module     build/link/lower the executable program
+internal/runtime    execute program state and expose host capabilities
+cmd/dou             process orchestration and diagnostics
+```
+
+Do not introduce packages such as these until a concrete need separates them:
+
+```text
+engine
+backend
+optimizer
+jit
+scheduler
+provider
+registry
+manager
+compiler_pipeline
+```
+
+## 16. Migration discipline
+
+A migration is complete only when the old path is no longer a supported alternative.
+
+The JavaScript bootstrap migration deleted Goja/esbuild/tdewolff instead of preserving a second backend. The frontend migration follows the same rule: the hand-written TypeScript grammar is removed as the official AST bridge reaches parity.
+
+Temporary coexistence must have:
+
+- one canonical product path;
+- an explicit deletion target;
+- regression tests at the replacement boundary;
+- no engine/frontend selector.
+
+## 17. Definition of done
+
+A Dou change is not done merely because tests pass.
+
+It is done when:
+
+- requested behavior works;
+- valid TypeScript behavior is preserved;
+- the simplest complete architecture was used;
+- errors and ownership are explicit;
+- tests cover observable behavior;
+- documentation matches implementation;
+- temporary compatibility machinery has a clear deletion path;
+- `go test ./...` passes;
+- `go test -race ./...` passes;
+- `CGO_ENABLED=0 go build ./cmd/dou` passes.
