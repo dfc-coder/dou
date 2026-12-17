@@ -1,7 +1,6 @@
-# Dou
-
-> **TypeScript, with Go underneath.**  
-> **One runtime. One way.**
+<h1 align="center">
+  <img src="docs/dou_banner.webp" alt="Dou — TypeScript, with Go underneath. One runtime. One way." width="100%">
+</h1>
 
 Dou is a **TypeScript-native runtime written in Go**.
 
