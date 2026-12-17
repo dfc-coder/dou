@@ -16,6 +16,9 @@ jobs:
         with:
           go-version: '1.25.x'
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Install pinned Microsoft native TypeScript frontend
         env:
           GOTOOLCHAIN: auto
@@ -177,6 +180,11 @@ jobs:
             -duration 200ms \
             -out "$RUNNER_TEMP/dou-b0.json"
           test -s "$RUNNER_TEMP/dou-b0.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dou-benchmark-smoke
+          path: ${{ runner.temp }}/dou-b0.json
+          if-no-files-found: error
       - name: TypeScript invocation context smoke test
         env:
           DOU_M5_SMOKE: from-env

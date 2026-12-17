@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -190,6 +191,18 @@ func sourceLineAndColumn(filename string, position int) (line, column int, ok bo
 func typeScriptCompilerPath() (string, error) {
 	configured := strings.TrimSpace(os.Getenv(TypeScriptCompilerEnv))
 	if configured == "" {
+		// A release may colocate the pinned frontend with the Dou executable.
+		// Never search PATH when the caller has not configured a compiler.
+		if executable, err := os.Executable(); err == nil {
+			name := "dou-tsc"
+			if runtime.GOOS == "windows" {
+				name += ".exe"
+			}
+			candidate := filepath.Join(filepath.Dir(executable), name)
+			if path, err := exec.LookPath(candidate); err == nil {
+				return path, nil
+			}
+		}
 		return "", fmt.Errorf(
 			"typescript frontend: %s is not set; install Microsoft's native TypeScript compiler pinned at %s and point %s to the native tsc binary",
 			TypeScriptCompilerEnv,
