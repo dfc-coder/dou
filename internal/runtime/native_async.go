@@ -194,23 +194,7 @@ func isNativeAsyncFunction(function *nativeFunction) bool {
 
 func (f *nativeFrame) startAsyncFunction(function *nativeFunction, args []NativeValue, receiver NativeValue) (NativeValue, error) {
 	completion := f.runtime.newPromise()
-	env := newNativeEnv(function.closure)
-	env.applySlotLayout(function.layout)
-	if !function.lexicalThis {
-		env.set("this", receiver)
-	}
-	for i, name := range function.params {
-		value := NativeValue{Kind: NativeUndefined}
-		if i < len(args) {
-			value = args[i]
-		}
-		env.set(name, value)
-	}
-	arguments := nativeArgumentsValue(args)
-	env.set("__dou_arguments", arguments)
-	if !function.lexicalThis {
-		env.set("arguments", arguments)
-	}
+	env := f.runtime.newCallEnv(function, args, receiver)
 	frame := &nativeFrame{
 		runtime:    f.runtime,
 		module:     function.module,

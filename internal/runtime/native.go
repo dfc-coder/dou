@@ -110,13 +110,36 @@ func (e *nativeEnv) set(name string, value NativeValue) {
 	e.dynamic[name] = value
 }
 
-func isNativeConstBinding(env *nativeEnv, name string) bool {
-	for current := env; current != nil; current = current.parent {
-		if current.constants[name] {
-			return true
+// resolve finds the environment that owns name and its slot index, or -1 when
+// the binding lives in the environment's dynamic map. It returns a nil
+// environment when the name is not declared.
+func (e *nativeEnv) resolve(name string) (*nativeEnv, int) {
+	for env := e; env != nil; env = env.parent {
+		if slot, ok := env.slotNames[name]; ok {
+			return env, slot
+		}
+		if env.dynamic != nil {
+			if _, ok := env.dynamic[name]; ok {
+				return env, -1
+			}
 		}
 	}
-	return false
+	return nil, 0
+}
+
+func (e *nativeEnv) read(slot int, name string) NativeValue {
+	if slot >= 0 {
+		return e.slots[slot]
+	}
+	return e.dynamic[name]
+}
+
+func (e *nativeEnv) write(slot int, name string, value NativeValue) {
+	if slot >= 0 {
+		e.slots[slot] = value
+		return
+	}
+	e.dynamic[name] = value
 }
 
 func (e *nativeEnv) assign(name string, value NativeValue) bool {
@@ -201,6 +224,7 @@ func newNativeRuntime(stdout, stderr io.Writer, limits Limits, program module.Na
 		limits:       limits,
 		started:      time.Now(),
 		heapSample:   []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}},
+		layouts:      make(map[*module.NativeFunction]*nativeSlotLayout),
 		exports:      make([]map[string]NativeValue, len(program.Modules)),
 		host:         newNativeHostRuntime(programArgs),
 	}
@@ -220,6 +244,8 @@ type nativeRuntime struct {
 	heapSample   []metrics.Sample
 	fuel         int32
 	microtasks   ring[func() error]
+	layouts      map[*module.NativeFunction]*nativeSlotLayout
+	stacks       [][]NativeValue
 	promises     []*nativePromise
 	host         *nativeHostRuntime
 }
@@ -271,6 +297,13 @@ func (f *nativeFrame) popCall(count int) (NativeValue, []NativeValue, error) {
 	if count < 0 || count > len(f.stack)-1 {
 		return NativeValue{}, nil, fmt.Errorf("%s: native runtime: invalid call argument count", f.path)
 	}
+	if start := len(f.stack) - count; f.stack[start-1].Kind == NativeFunctionValue {
+		// Script functions copy their arguments into slots, so the arguments can
+		// be a view of the operand stack instead of a fresh slice.
+		callee, args := f.stack[start-1], f.stack[start:len(f.stack):len(f.stack)]
+		f.stack = f.stack[:start-1]
+		return callee, args, nil
+	}
 	args := make([]NativeValue, count)
 	for i := count - 1; i >= 0; i-- {
 		value, err := f.pop()
@@ -304,25 +337,11 @@ func (f *nativeFrame) callWithThis(callee NativeValue, args []NativeValue, recei
 		if isNativeAsyncFunction(fn) {
 			return f.startAsyncFunction(fn, args, receiver)
 		}
-		env := newNativeEnv(fn.closure)
-		env.applySlotLayout(fn.layout)
-		if !fn.lexicalThis {
-			env.set("this", receiver)
-		}
-		for i, name := range fn.params {
-			value := NativeValue{Kind: NativeUndefined}
-			if i < len(args) {
-				value = args[i]
-			}
-			env.set(name, value)
-		}
-		arguments := nativeArgumentsValue(args)
-		env.set("__dou_arguments", arguments)
-		if !fn.lexicalThis {
-			env.set("arguments", arguments)
-		}
-		child := nativeFrame{runtime: f.runtime, module: fn.module, path: fn.path, env: env, rootEnv: env}
-		return child.execute(fn.code)
+		env := f.runtime.newCallEnv(fn, args, receiver)
+		child := nativeFrame{runtime: f.runtime, module: fn.module, path: fn.path, env: env, rootEnv: env, stack: f.runtime.takeStack()}
+		value, err := child.execute(fn.code)
+		f.runtime.releaseStack(child.stack)
+		return value, err
 	case NativeBuiltinValue:
 		return f.callBuiltin(callee.Builtin, args)
 	}

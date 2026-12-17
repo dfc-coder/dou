@@ -30,7 +30,7 @@ func (f *nativeFrame) executePracticalInstruction(ins *module.NativeInstruction)
 		if err != nil {
 			return true, err
 		}
-		f.push(numberValue(math.Mod(a, b)))
+		f.push(numberValue(nativeRemainder(a, b)))
 		return true, nil
 
 	case module.NativeLessThan,

@@ -190,24 +190,40 @@ func (f *nativeFrame) opStoreLocal(ins *module.NativeInstruction) error {
 	return nil
 }
 
+// resolveLocal finds the binding an assignment or update targets: the frame's
+// own slot when the instruction carries one, otherwise a single walk of the
+// environment chain. The owning environment decides TDZ and const, so a
+// parameter that shadows an outer const stays assignable.
+func (f *nativeFrame) resolveLocal(ins *module.NativeInstruction) (*nativeEnv, int, error) {
+	if f.env == f.rootEnv && ins.Count > 0 {
+		if ins.Count > len(f.env.slots) {
+			return nil, 0, fmt.Errorf("%s: native runtime: invalid lexical slot %d", f.path, ins.Count-1)
+		}
+		return f.env, ins.Count - 1, nil
+	}
+	env, slot := f.env.resolve(ins.Text)
+	return env, slot, nil
+}
+
 func (f *nativeFrame) opAssignLocal(ins *module.NativeInstruction) error {
 	value, err := f.pop()
 	if err != nil {
 		return err
 	}
-	if current, ok := f.env.get(ins.Text); ok && current.Kind == nativeUninitializedKind {
-		return nativeTDZError(ins.Text)
+	env, slot, err := f.resolveLocal(ins)
+	if err != nil {
+		return err
 	}
-	if isNativeConstBinding(f.env, ins.Text) {
-		return nativeTypeError("Assignment to constant variable.")
-	}
-	if f.env == f.rootEnv && ins.Count > 0 {
-		if !f.env.setSlot(ins.Count-1, value) {
-			return fmt.Errorf("%s: native runtime: invalid lexical slot %d", f.path, ins.Count-1)
-		}
-	} else if !f.env.assign(ins.Text, value) {
+	if env == nil {
 		return nativeReferenceError(ins.Text + " is not defined")
 	}
+	if env.read(slot, ins.Text).Kind == nativeUninitializedKind {
+		return nativeTDZError(ins.Text)
+	}
+	if env.constants[ins.Text] {
+		return nativeTypeError("Assignment to constant variable.")
+	}
+	env.write(slot, ins.Text, value)
 	f.push(value)
 	return nil
 }
@@ -343,7 +359,7 @@ func (f *nativeFrame) opStoreIndex() error {
 func (f *nativeFrame) newFunctionValue(fn *module.NativeFunction) NativeValue {
 	return NativeValue{Kind: NativeFunctionValue, Function: &nativeFunction{
 		lexicalThis: fn.LexicalThis, name: fn.Name, path: f.path, params: fn.Params, code: fn.Code, module: f.module, closure: f.env,
-		layout: newNativeSlotLayout(fn.Params, fn.Code),
+		layout: f.runtime.functionLayout(f.module, fn),
 	}}
 }
 
@@ -471,21 +487,28 @@ func (f *nativeFrame) opTypeOfName(ins *module.NativeInstruction) error {
 }
 
 func (f *nativeFrame) opUpdateLocal(ins *module.NativeInstruction) error {
-	value, ok := f.env.get(ins.Text)
-	if !ok || value.Kind == nativeUninitializedKind {
-		return nativeTDZError(ins.Text)
-	}
-	if isNativeConstBinding(f.env, ins.Text) {
-		return nativeTypeError("Assignment to constant variable.")
-	}
-	n, err := f.toNumber(value)
+	env, slot, err := f.resolveLocal(ins)
 	if err != nil {
 		return err
 	}
-	updated := numberValue(n + ins.Number)
-	if !f.env.assign(ins.Text, updated) {
-		return nativeReferenceError(ins.Text + " is not defined")
+	if env == nil {
+		return nativeTDZError(ins.Text)
 	}
+	value := env.read(slot, ins.Text)
+	if value.Kind == nativeUninitializedKind {
+		return nativeTDZError(ins.Text)
+	}
+	if env.constants[ins.Text] {
+		return nativeTypeError("Assignment to constant variable.")
+	}
+	n := value.Number
+	if value.Kind != NativeNumber {
+		if n, err = f.toNumber(value); err != nil {
+			return err
+		}
+	}
+	updated := numberValue(n + ins.Number)
+	env.write(slot, ins.Text, updated)
 	if ins.Bool {
 		f.push(updated)
 	} else {

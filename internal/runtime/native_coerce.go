@@ -92,6 +92,9 @@ func (f *nativeFrame) toPropertyKey(v NativeValue) (string, error) {
 	return nativeString(p), nil
 }
 func (f *nativeFrame) binary(op module.NativeOp, left, right NativeValue) (NativeValue, error) {
+	if left.Kind == NativeNumber && right.Kind == NativeNumber {
+		return nativeBinary(op, left, right)
+	}
 	if op == module.NativeAdd {
 		l, e := f.toPrimitive(left, nativeHintDefault)
 		if e != nil {
@@ -198,6 +201,9 @@ func (f *nativeFrame) looseEqual(a, b NativeValue) (bool, error) {
 	return false, nil
 }
 func (f *nativeFrame) relational(op module.NativeOp, left, right NativeValue) (bool, error) {
+	if left.Kind == NativeNumber && right.Kind == NativeNumber {
+		return nativeRelational(op, left, right)
+	}
 	l, e := f.toPrimitive(left, nativeHintNumber)
 	if e != nil {
 		return false, e
