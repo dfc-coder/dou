@@ -17,8 +17,10 @@ const (
 	NativePushBoolean
 	NativePushNull
 	NativePushUndefined
+	NativePushUninitialized
 	NativeLoadLocal
 	NativeStoreLocal
+	NativeStoreVar
 	NativeAssignLocal
 	NativeMakeArray
 	NativeMakeObject
@@ -61,15 +63,24 @@ const (
 	NativeTypeOfName
 	NativeExtendedBinary
 	NativeExtendedUnary
+	NativeUpdateLocal
+	NativeTemplateString
+	NativeEnterScope
+	NativeLeaveScope
+	NativeMarkConst
+	NativeCloneScope
 )
 
 type NativeInstruction struct {
-	Op     NativeOp
-	Number float64
-	Text   string
-	Bool   bool
-	Count  int
-	Index  int
+	Op         NativeOp
+	Number     float64
+	Text       string
+	Bool       bool
+	Count      int
+	Index      int
+	Names      []string
+	Kinds      []string
+	ConstNames []string
 }
 
 type NativeFunction struct {
@@ -333,7 +344,37 @@ func (b *nativeBuilder) validateLinks() error {
 
 func compileNativeModule(filename string, parsed frontend.NativeProgram, dependencies []int, imports []NativeImport) (NativeModule, error) {
 	c := nativeCompiler{filename: filename}
+	varExports := collectVarNames(parsed.Statements)
+	for _, name := range varExports {
+		c.emit(NativeInstruction{Op: NativePushUndefined})
+		c.emit(NativeInstruction{Op: NativeStoreVar, Text: name})
+	}
 	var exports []NativeExport
+	for _, stmt := range parsed.Statements {
+		if declaration, ok := stmt.(frontend.FunctionDecl); ok {
+			index, err := c.addFunction(declaration.Name, declaration.Params, declaration.Body)
+			if err != nil {
+				return NativeModule{}, err
+			}
+			c.emit(NativeInstruction{Op: NativeMakeFunction, Index: index})
+			c.emit(NativeInstruction{Op: NativeStoreLocal, Text: declaration.Name})
+		}
+	}
+	for _, stmt := range parsed.Statements {
+		switch declaration := stmt.(type) {
+		case frontend.VarDecl:
+			if declaration.Kind == "let" || declaration.Kind == "const" {
+				if declaration.Kind == "const" {
+					c.emit(NativeInstruction{Op: NativeMarkConst, Text: declaration.Name})
+				}
+				c.emit(NativeInstruction{Op: NativePushUninitialized})
+				c.emit(NativeInstruction{Op: NativeStoreLocal, Text: declaration.Name})
+			}
+		case frontend.ClassDecl:
+			c.emit(NativeInstruction{Op: NativePushUninitialized})
+			c.emit(NativeInstruction{Op: NativeStoreLocal, Text: declaration.Name})
+		}
+	}
 	for _, stmt := range parsed.Statements {
 		switch s := stmt.(type) {
 		case frontend.ImportDecl:
@@ -367,28 +408,211 @@ func compileNativeModule(filename string, parsed frontend.NativeProgram, depende
 	}, nil
 }
 
+func collectFunctionDecls(statements []frontend.Statement) []frontend.FunctionDecl {
+	var declarations []frontend.FunctionDecl
+	var visit func(frontend.Statement)
+	visit = func(statement frontend.Statement) {
+		switch current := statement.(type) {
+		case frontend.FunctionDecl:
+			declarations = append(declarations, current)
+		case frontend.BlockStmt:
+			for _, nested := range current.Body {
+				visit(nested)
+			}
+		case frontend.IfStmt:
+			for _, nested := range current.Then {
+				visit(nested)
+			}
+			for _, nested := range current.Else {
+				visit(nested)
+			}
+		case frontend.WhileStmt:
+			for _, nested := range current.Body {
+				visit(nested)
+			}
+		case frontend.ForStmt:
+			for _, nested := range current.Body {
+				visit(nested)
+			}
+		case frontend.TryCatchStmt:
+			for _, nested := range current.TryBody {
+				visit(nested)
+			}
+			for _, nested := range current.CatchBody {
+				visit(nested)
+			}
+			for _, nested := range current.FinallyBody {
+				visit(nested)
+			}
+		}
+	}
+	for _, statement := range statements {
+		visit(statement)
+	}
+	return declarations
+}
+
+func collectVarNames(statements []frontend.Statement) []string {
+	seen := make(map[string]bool)
+	var names []string
+	var visit func(frontend.Statement)
+	visit = func(statement frontend.Statement) {
+		switch current := statement.(type) {
+		case frontend.VarDecl:
+			if current.Kind == "var" && !seen[current.Name] {
+				seen[current.Name] = true
+				names = append(names, current.Name)
+			}
+		case frontend.BlockStmt:
+			for _, nested := range current.Body {
+				visit(nested)
+			}
+		case frontend.IfStmt:
+			for _, nested := range current.Then {
+				visit(nested)
+			}
+			for _, nested := range current.Else {
+				visit(nested)
+			}
+		case frontend.WhileStmt:
+			for _, nested := range current.Body {
+				visit(nested)
+			}
+		case frontend.ForStmt:
+			for _, nested := range current.Init {
+				visit(nested)
+			}
+			for _, nested := range current.Body {
+				visit(nested)
+			}
+		case frontend.TryCatchStmt:
+			for _, nested := range current.TryBody {
+				visit(nested)
+			}
+			for _, nested := range current.CatchBody {
+				visit(nested)
+			}
+			for _, nested := range current.FinallyBody {
+				visit(nested)
+			}
+		}
+	}
+	for _, statement := range statements {
+		visit(statement)
+	}
+	return names
+}
+
 type nativeLoopContext struct {
 	cleanupDepth int
+	scopeDepth   int
 	breaks       []int
 	continues    []int
 }
 
+type nativeCleanup struct {
+	body       []frontend.Statement
+	scopeDepth int
+}
+
 type nativeCompiler struct {
-	filename  string
-	code      []NativeInstruction
-	functions []NativeFunction
-	classes   []NativeClass
-	loops     []nativeLoopContext
-	cleanups  [][]frontend.Statement
+	filename   string
+	code       []NativeInstruction
+	functions  []NativeFunction
+	classes    []NativeClass
+	loops      []nativeLoopContext
+	cleanups   []nativeCleanup
+	scopeDepth int
 }
 
 func (c *nativeCompiler) emit(i NativeInstruction) { c.code = append(c.code, i) }
 
+func (c *nativeCompiler) blockStatement(block frontend.BlockStmt) error {
+	if !block.Scope {
+		for _, child := range block.Body {
+			if err := c.statement(child); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	names := make([]string, 0)
+	constNames := make([]string, 0)
+	var collect func(frontend.Statement)
+	collect = func(child frontend.Statement) {
+		switch declaration := child.(type) {
+		case frontend.VarDecl:
+			if declaration.Kind == "let" || declaration.Kind == "const" {
+				names = append(names, declaration.Name)
+				if declaration.Kind == "const" {
+					constNames = append(constNames, declaration.Name)
+				}
+			}
+		case frontend.FunctionDecl:
+			names = append(names, declaration.Name)
+		case frontend.ClassDecl:
+			names = append(names, declaration.Name)
+		case frontend.IfStmt:
+			for _, nested := range declaration.Then {
+				collect(nested)
+			}
+			for _, nested := range declaration.Else {
+				collect(nested)
+			}
+		case frontend.WhileStmt:
+			for _, nested := range declaration.Body {
+				collect(nested)
+			}
+		}
+	}
+	for _, child := range block.Body {
+		collect(child)
+	}
+	if len(names) == 0 {
+		for _, child := range block.Body {
+			if err := c.statement(child); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	c.emit(NativeInstruction{Op: NativeEnterScope, Names: names, ConstNames: constNames})
+	c.scopeDepth++
+	for _, declaration := range collectFunctionDecls(block.Body) {
+		index, err := c.addFunction(declaration.Name, declaration.Params, declaration.Body)
+		if err != nil {
+			return err
+		}
+		c.emit(NativeInstruction{Op: NativeMakeFunction, Index: index})
+		c.emit(NativeInstruction{Op: NativeStoreLocal, Text: declaration.Name})
+	}
+	for _, child := range block.Body {
+		if err := c.statement(child); err != nil {
+			return err
+		}
+	}
+	c.scopeDepth--
+	c.emit(NativeInstruction{Op: NativeLeaveScope})
+	return nil
+}
+
 func (c *nativeCompiler) statement(stmt frontend.Statement) error {
 	switch s := stmt.(type) {
+	case frontend.BlockStmt:
+		return c.blockStatement(s)
 	case frontend.ImportDecl:
 		return nil
 	case frontend.VarDecl:
+		if s.Kind == "var" {
+			if _, uninitialized := s.Value.(frontend.UndefinedLiteral); uninitialized {
+				return nil
+			}
+			if err := c.expression(s.Value); err != nil {
+				return err
+			}
+			c.emit(NativeInstruction{Op: NativeStoreVar, Text: s.Name})
+			return nil
+		}
 		if err := c.expression(s.Value); err != nil {
 			return err
 		}
@@ -426,8 +650,8 @@ func (c *nativeCompiler) statement(stmt frontend.Statement) error {
 		}
 		if len(c.cleanups) > 0 {
 			name := fmt.Sprintf("__dou_return_%d", len(c.code))
-			c.emit(NativeInstruction{Op: NativeStoreLocal, Text: name})
-			if err := c.abruptCleanup(0); err != nil {
+			c.emit(NativeInstruction{Op: NativeStoreVar, Text: name})
+			if err := c.unwind(0, c.scopeDepth); err != nil {
 				return err
 			}
 			c.emit(NativeInstruction{Op: NativeLoadLocal, Text: name})
@@ -497,7 +721,7 @@ func (c *nativeCompiler) whileStatement(stmt frontend.WhileStmt) error {
 	exitJump := len(c.code)
 	c.emit(NativeInstruction{Op: NativeJumpIfFalse})
 	loopIndex := len(c.loops)
-	c.loops = append(c.loops, nativeLoopContext{cleanupDepth: len(c.cleanups)})
+	c.loops = append(c.loops, nativeLoopContext{cleanupDepth: len(c.cleanups), scopeDepth: c.scopeDepth})
 	for _, nested := range stmt.Body {
 		if err := c.statement(nested); err != nil {
 			return err
@@ -513,6 +737,22 @@ func (c *nativeCompiler) whileStatement(stmt frontend.WhileStmt) error {
 }
 
 func (c *nativeCompiler) forStatement(stmt frontend.ForStmt) error {
+	if stmt.Scope {
+		names, constNames := make([]string, 0), make([]string, 0)
+		for _, init := range stmt.Init {
+			if declaration, ok := init.(frontend.VarDecl); ok && (declaration.Kind == "let" || declaration.Kind == "const") {
+				names = append(names, declaration.Name)
+				if declaration.Kind == "const" {
+					constNames = append(constNames, declaration.Name)
+				}
+			}
+		}
+		if len(names) != 0 {
+			c.emit(NativeInstruction{Op: NativeEnterScope, Names: names, ConstNames: constNames})
+			c.scopeDepth++
+		}
+	}
+	loopScopeDepth := c.scopeDepth
 	for _, init := range stmt.Init {
 		if err := c.statement(init); err != nil {
 			return err
@@ -528,7 +768,7 @@ func (c *nativeCompiler) forStatement(stmt frontend.ForStmt) error {
 		c.emit(NativeInstruction{Op: NativeJumpIfFalse})
 	}
 	loopIndex := len(c.loops)
-	c.loops = append(c.loops, nativeLoopContext{cleanupDepth: len(c.cleanups)})
+	c.loops = append(c.loops, nativeLoopContext{cleanupDepth: len(c.cleanups), scopeDepth: loopScopeDepth})
 	for _, nested := range stmt.Body {
 		if err := c.statement(nested); err != nil {
 			return err
@@ -536,6 +776,9 @@ func (c *nativeCompiler) forStatement(stmt frontend.ForStmt) error {
 	}
 	postStart := len(c.code)
 	c.patchLoopContinues(loopIndex, postStart)
+	if stmt.PerIteration {
+		c.emit(NativeInstruction{Op: NativeCloneScope})
+	}
 	if stmt.Post != nil {
 		if err := c.expression(stmt.Post); err != nil {
 			return err
@@ -549,6 +792,10 @@ func (c *nativeCompiler) forStatement(stmt frontend.ForStmt) error {
 	}
 	c.patchLoopBreaks(loopIndex, end)
 	c.loops = c.loops[:loopIndex]
+	if stmt.Scope && len(stmt.Init) != 0 {
+		c.emit(NativeInstruction{Op: NativeLeaveScope})
+		c.scopeDepth--
+	}
 	return nil
 }
 
@@ -560,16 +807,17 @@ func (c *nativeCompiler) loopJump(isBreak bool) error {
 		}
 		return fmt.Errorf("%s: %s outside loop", c.filename, kind)
 	}
-	if err := c.abruptCleanup(c.loops[len(c.loops)-1].cleanupDepth); err != nil {
+	loop := c.loops[len(c.loops)-1]
+	if err := c.unwind(loop.cleanupDepth, loop.scopeDepth); err != nil {
 		return err
 	}
 	index := len(c.code)
 	c.emit(NativeInstruction{Op: NativeJump})
-	loop := &c.loops[len(c.loops)-1]
+	loopContext := &c.loops[len(c.loops)-1]
 	if isBreak {
-		loop.breaks = append(loop.breaks, index)
+		loopContext.breaks = append(loopContext.breaks, index)
 	} else {
-		loop.continues = append(loop.continues, index)
+		loopContext.continues = append(loopContext.continues, index)
 	}
 	return nil
 }
@@ -586,20 +834,29 @@ func (c *nativeCompiler) patchLoopContinues(loopIndex, target int) {
 	}
 }
 
-// Emit cleanup for each protected region crossed by return/break/continue.
-// Temporarily expose only outer handlers so abrupt completion from a finally
-// block overrides the original completion instead of running that block again.
-func (c *nativeCompiler) abruptCleanup(depth int) error {
-	saved := c.cleanups
-	defer func() { c.cleanups = saved }()
-	for i := len(saved) - 1; i >= depth; i-- {
+// unwind emits scope and finally cleanup while keeping compile-time state at
+// the original statement for code emitted after an unreachable abrupt exit.
+func (c *nativeCompiler) unwind(cleanupDepth, targetScopeDepth int) error {
+	savedDepth, savedCleanups := c.scopeDepth, c.cleanups
+	defer func() {
+		c.scopeDepth, c.cleanups = savedDepth, savedCleanups
+	}()
+	for i := len(savedCleanups) - 1; i >= cleanupDepth; i-- {
 		c.emit(NativeInstruction{Op: NativeTryEnd})
-		c.cleanups = saved[:i:i]
-		for _, stmt := range saved[i] {
+		c.cleanups = savedCleanups[:i:i]
+		for c.scopeDepth > savedCleanups[i].scopeDepth {
+			c.emit(NativeInstruction{Op: NativeLeaveScope})
+			c.scopeDepth--
+		}
+		for _, stmt := range savedCleanups[i].body {
 			if err := c.statement(stmt); err != nil {
 				return err
 			}
 		}
+	}
+	for c.scopeDepth > targetScopeDepth {
+		c.emit(NativeInstruction{Op: NativeLeaveScope})
+		c.scopeDepth--
 	}
 	return nil
 }
@@ -607,7 +864,7 @@ func (c *nativeCompiler) tryCatch(stmt frontend.TryCatchStmt) error {
 	if stmt.HasFinally {
 		tryIndex := len(c.code)
 		c.emit(NativeInstruction{Op: NativeTryStart})
-		c.cleanups = append(c.cleanups, stmt.FinallyBody)
+		c.cleanups = append(c.cleanups, nativeCleanup{body: stmt.FinallyBody, scopeDepth: c.scopeDepth})
 		inner := stmt
 		inner.HasFinally = false
 		inner.FinallyBody = nil
@@ -646,7 +903,7 @@ func (c *nativeCompiler) tryCatch(stmt frontend.TryCatchStmt) error {
 	}
 	tryIndex := len(c.code)
 	c.emit(NativeInstruction{Op: NativeTryStart})
-	c.cleanups = append(c.cleanups, nil)
+	c.cleanups = append(c.cleanups, nativeCleanup{scopeDepth: c.scopeDepth})
 	for _, nested := range stmt.TryBody {
 		if err := c.statement(nested); err != nil {
 			return err
@@ -657,11 +914,21 @@ func (c *nativeCompiler) tryCatch(stmt frontend.TryCatchStmt) error {
 	jump := len(c.code)
 	c.emit(NativeInstruction{Op: NativeJump})
 	c.code[tryIndex].Index = len(c.code)
+	catchNames := []string(nil)
+	if stmt.CatchName != "" {
+		catchNames = append(catchNames, stmt.CatchName)
+		c.emit(NativeInstruction{Op: NativeEnterScope, Names: catchNames})
+		c.scopeDepth++
+	}
 	c.emit(NativeInstruction{Op: NativeBindCaught, Text: stmt.CatchName})
 	for _, nested := range stmt.CatchBody {
 		if err := c.statement(nested); err != nil {
 			return err
 		}
+	}
+	if stmt.CatchName != "" {
+		c.scopeDepth--
+		c.emit(NativeInstruction{Op: NativeLeaveScope})
 	}
 	c.code[jump].Index = len(c.code)
 	return nil
@@ -669,7 +936,29 @@ func (c *nativeCompiler) tryCatch(stmt frontend.TryCatchStmt) error {
 
 func (c *nativeCompiler) addFunction(name string, params []string, body []frontend.Statement) (int, error) {
 	child := nativeCompiler{filename: c.filename}
-	for _, stmt := range body {
+	bodyStart := 0
+	if len(body) > 0 {
+		if marker, ok := body[0].(frontend.ExprStmt); ok {
+			if identifier, ok := marker.Expr.(frontend.Identifier); ok && identifier.Name == "__dou_async_function__" {
+				if err := child.statement(body[0]); err != nil {
+					return 0, err
+				}
+				bodyStart = 1
+			}
+		}
+	}
+	parameterNames := make(map[string]bool, len(params))
+	for _, name := range params {
+		parameterNames[name] = true
+	}
+	for _, name := range collectVarNames(body[bodyStart:]) {
+		if parameterNames[name] {
+			continue
+		}
+		child.emit(NativeInstruction{Op: NativePushUndefined})
+		child.emit(NativeInstruction{Op: NativeStoreVar, Text: name})
+	}
+	for _, stmt := range body[bodyStart:] {
 		if err := child.statement(stmt); err != nil {
 			return 0, err
 		}
@@ -749,7 +1038,9 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 		}
 		c.emit(NativeInstruction{Op: NativeMakeArray, Count: len(e.Elements)})
 	case frontend.ObjectLiteral:
-		for _, property := range e.Properties {
+		kinds := make([]string, len(e.Properties))
+		for i, property := range e.Properties {
+			kinds[i] = property.Kind
 			if property.Key != nil {
 				if err := c.expression(property.Key); err != nil {
 					return err
@@ -761,7 +1052,7 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 				return err
 			}
 		}
-		c.emit(NativeInstruction{Op: NativeMakeObject, Count: len(e.Properties)})
+		c.emit(NativeInstruction{Op: NativeMakeObject, Count: len(e.Properties), Kinds: kinds})
 	case frontend.TemplateLiteral:
 		c.emit(NativeInstruction{Op: NativePushString, Text: ""})
 		for _, part := range e.Parts {
@@ -771,6 +1062,9 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 				}
 			} else {
 				c.emit(NativeInstruction{Op: NativePushString, Text: part.Text})
+			}
+			if part.Expr != nil {
+				c.emit(NativeInstruction{Op: NativeTemplateString})
 			}
 			c.emit(NativeInstruction{Op: NativeAdd})
 		}
@@ -942,20 +1236,7 @@ func (c *nativeCompiler) update(expr frontend.UpdateExpr) error {
 	if !ok {
 		return fmt.Errorf("%s: unsupported native update target %T", c.filename, expr.Target)
 	}
-	c.emit(NativeInstruction{Op: NativeLoadLocal, Text: target.Name})
-	if !expr.Prefix {
-		c.emit(NativeInstruction{Op: NativeDup})
-	}
-	c.emit(NativeInstruction{Op: NativePushNumber, Number: 1})
-	if expr.Delta > 0 {
-		c.emit(NativeInstruction{Op: NativeAdd})
-	} else {
-		c.emit(NativeInstruction{Op: NativeSubtract})
-	}
-	c.emit(NativeInstruction{Op: NativeAssignLocal, Text: target.Name})
-	if !expr.Prefix {
-		c.emit(NativeInstruction{Op: NativePop})
-	}
+	c.emit(NativeInstruction{Op: NativeUpdateLocal, Text: target.Name, Number: float64(expr.Delta), Bool: expr.Prefix})
 	return nil
 }
 

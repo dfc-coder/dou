@@ -32,10 +32,18 @@ func (ImportDecl) isStatement() {}
 type VarDecl struct {
 	Name     string
 	Value    Expression
+	Kind     string
 	Exported bool
 }
 
 func (VarDecl) isStatement() {}
+
+type BlockStmt struct {
+	Body  []Statement
+	Scope bool
+}
+
+func (BlockStmt) isStatement() {}
 
 type FunctionDecl struct {
 	Name     string
@@ -76,10 +84,12 @@ type WhileStmt struct {
 func (WhileStmt) isStatement() {}
 
 type ForStmt struct {
-	Init      []Statement
-	Condition Expression
-	Post      Expression
-	Body      []Statement
+	Init         []Statement
+	Condition    Expression
+	Post         Expression
+	Body         []Statement
+	Scope        bool
+	PerIteration bool
 }
 
 func (ForStmt) isStatement() {}
@@ -106,6 +116,7 @@ type TryCatchStmt struct {
 	CatchBody   []Statement
 	FinallyBody []Statement
 	HasFinally  bool
+	CatchScope  bool
 }
 
 func (TryCatchStmt) isStatement() {}
@@ -146,6 +157,7 @@ type ObjectProperty struct {
 	Key   Expression
 	Name  string
 	Value Expression
+	Kind  string
 }
 
 type ObjectLiteral struct{ Properties []ObjectProperty }

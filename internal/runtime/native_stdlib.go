@@ -44,31 +44,10 @@ func nativeNumeric(value NativeValue) float64 {
 		return 0
 	case NativeNull:
 		return 0
-	case NativeString, NativeArrayValue:
-		s := nativeTrim(nativeString(value))
-		if s == "" {
-			return 0
-		}
-		if s == "Infinity" || s == "+Infinity" {
-			return math.Inf(1)
-		}
-		if s == "-Infinity" {
-			return math.Inf(-1)
-		}
-		if len(s) > 2 && s[0] == '0' && strings.ContainsRune("xXoObB", rune(s[1])) {
-			n, err := strconv.ParseUint(s, 0, 64)
-			if err == nil {
-				return float64(n)
-			}
-			return math.NaN()
-		}
-		if strings.ContainsAny(s, "_xXpP") || strings.EqualFold(s, "inf") || strings.EqualFold(s, "+inf") || strings.EqualFold(s, "-inf") {
-			return math.NaN()
-		}
-		n, err := strconv.ParseFloat(s, 64)
-		if err == nil || math.IsInf(n, 0) {
-			return n
-		}
+	case NativeString:
+		return nativeStringNumeric(value.String)
+	case NativeArrayValue:
+		return nativeStringNumeric(nativeString(value))
 	case NativeObjectValue:
 		if value.Object != nil {
 			if v, ok := value.Object.get("__boxedValue"); ok {
@@ -257,12 +236,14 @@ func (f *nativeFrame) callStandardBuiltin(builtin *nativeBuiltin, args []NativeV
 		if len(args) == 0 {
 			return numberValue(0), true, nil
 		}
-		return numberValue(nativeNumeric(args[0])), true, nil
+		n, err := f.toNumber(args[0])
+		return numberValue(n), true, err
 	case "String":
 		if len(args) == 0 {
 			return stringValue(""), true, nil
 		}
-		return stringValue(nativeString(args[0])), true, nil
+		s, err := f.toString(args[0])
+		return stringValue(s), true, err
 	case "Boolean":
 		return boolValue(nativeTruthy(arg(args, 0))), true, nil
 	case "parseInt", "Number.parseInt":
@@ -330,7 +311,7 @@ func (f *nativeFrame) callStandardBuiltin(builtin *nativeBuiltin, args []NativeV
 			}
 		}
 		return v, true, nil
-	case "Object.keys", "Object.values", "Object.entries", "Object.hasOwn", "Object.freeze", "Object.isFrozen":
+	case "Object.keys", "Object.values", "Object.entries", "Object.hasOwn", "Object.freeze", "Object.isFrozen", "Object.is":
 		v, e := f.nativeObjectBuiltin(name, args)
 		return v, true, e
 	}
@@ -653,6 +634,22 @@ func (f *nativeFrame) nativeArrayBuiltin(name string, receiver NativeValue, args
 
 func (f *nativeFrame) nativeObjectBuiltin(name string, args []NativeValue) (NativeValue, error) {
 	v := arg(args, 0)
+	if name == "Object.is" {
+		a, b := v, arg(args, 1)
+		if a.Kind != b.Kind {
+			return boolValue(false), nil
+		}
+		if a.Kind == NativeNumber {
+			if math.IsNaN(a.Number) && math.IsNaN(b.Number) {
+				return boolValue(true), nil
+			}
+			if a.Number == 0 && b.Number == 0 {
+				return boolValue(math.Signbit(a.Number) == math.Signbit(b.Number)), nil
+			}
+			return boolValue(a.Number == b.Number), nil
+		}
+		return boolValue(nativeStrictEqual(a, b)), nil
+	}
 	switch name {
 	case "Object.freeze":
 		if v.Kind == NativeUint8ArrayValue && v.Bytes != nil && len(v.Bytes.data) > 0 {
@@ -708,7 +705,10 @@ func (f *nativeFrame) nativeObjectBuiltin(name string, args []NativeValue) (Nati
 		var item NativeValue
 		switch v.Kind {
 		case NativeObjectValue:
-			item, _ = v.Object.get(key.String)
+			item, e = f.loadProperty(v, key.String)
+			if e != nil {
+				return NativeValue{}, e
+			}
 		default:
 			item, e = f.loadIndex(v, numberValue(nativeNumeric(key)))
 			if e != nil {

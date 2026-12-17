@@ -22,7 +22,15 @@ func (f *nativeFrame) executePracticalInstruction(ins module.NativeInstruction) 
 		if err != nil {
 			return true, err
 		}
-		f.push(numberValue(math.Mod(nativeNumeric(left), nativeNumeric(right))))
+		a, err := f.toNumber(left)
+		if err != nil {
+			return true, err
+		}
+		b, err := f.toNumber(right)
+		if err != nil {
+			return true, err
+		}
+		f.push(numberValue(math.Mod(a, b)))
 		return true, nil
 
 	case module.NativeLessThan,
@@ -37,7 +45,7 @@ func (f *nativeFrame) executePracticalInstruction(ins module.NativeInstruction) 
 		if err != nil {
 			return true, err
 		}
-		result, err := nativeRelational(ins.Op, left, right)
+		result, err := f.relational(ins.Op, left, right)
 		if err != nil {
 			return true, fmt.Errorf("%s: %w", f.path, err)
 		}

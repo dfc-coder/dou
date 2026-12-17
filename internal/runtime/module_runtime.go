@@ -83,6 +83,7 @@ func (r *nativeRuntime) evaluateModule(m *module.NativeModule, env *nativeEnv) e
 		module:     m,
 		path:       m.Path,
 		env:        env,
+		rootEnv:    env,
 		completion: completion,
 	}
 	value, err := frame.execute(m.Code)

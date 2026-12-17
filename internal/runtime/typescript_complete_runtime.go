@@ -18,7 +18,7 @@ func (f *nativeFrame) nativeApply(args []NativeValue) (NativeValue, error) {
 	return f.call(args[0], values)
 }
 
-func nativeObjectAssign(args []NativeValue) (NativeValue, error) {
+func (f *nativeFrame) nativeObjectAssign(args []NativeValue) (NativeValue, error) {
 	if len(args) == 0 || args[0].Kind != NativeObjectValue || args[0].Object == nil {
 		return NativeValue{}, nativeTypeError("Object.assign target must be an object")
 	}
@@ -34,12 +34,25 @@ func nativeObjectAssign(args []NativeValue) (NativeValue, error) {
 			if source.Object == nil {
 				continue
 			}
-			source.Object.rangeValues(func(name string, value NativeValue) bool {
-				if !nativeInternalProperty(name) {
-					target.Object.set(name, value)
+			var copyErr error
+			source.Object.rangeValues(func(name string, _ NativeValue) bool {
+				if nativeInternalProperty(name) {
+					return true
+				}
+				value, err := f.loadProperty(source, name)
+				if err != nil {
+					copyErr = err
+					return false
+				}
+				if err := f.storeProperty(target, name, value); err != nil {
+					copyErr = err
+					return false
 				}
 				return true
 			})
+			if copyErr != nil {
+				return NativeValue{}, copyErr
+			}
 		case NativeArrayValue:
 			if source.Array == nil {
 				continue
@@ -137,7 +150,7 @@ func nativeEnumerableKeys(args []NativeValue) (NativeValue, error) {
 }
 
 func nativeInternalProperty(name string) bool {
-	return name == "__dou_class" || name == "__dou_construct" || name == "__boxedType" || name == "__boxedValue" || name == "__webType"
+	return name == "__boxedType" || name == "__boxedValue" || name == "__webType"
 }
 func (f *nativeFrame) nativeObjectRest(args []NativeValue) (NativeValue, error) {
 	source := arg(args, 0)

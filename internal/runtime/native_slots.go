@@ -22,10 +22,20 @@ func newNativeSlotLayout(initial []string, code []module.NativeInstruction) *nat
 	for _, name := range initial {
 		add(name)
 	}
+	scopedNames := make(map[string]bool)
+	for _, ins := range code {
+		if ins.Op == module.NativeEnterScope {
+			for _, name := range ins.Names {
+				scopedNames[name] = true
+			}
+		}
+	}
 	for _, ins := range code {
 		switch ins.Op {
-		case module.NativeStoreLocal, module.NativeBindCaught:
-			add(ins.Text)
+		case module.NativeStoreLocal, module.NativeStoreVar, module.NativeBindCaught:
+			if !scopedNames[ins.Text] {
+				add(ins.Text)
+			}
 		}
 	}
 	for i := range code {

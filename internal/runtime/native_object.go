@@ -25,12 +25,13 @@ type nativeShapeTransitionKey struct {
 }
 
 type nativeObject struct {
-	frozen bool
-	data   any
-	shape  *nativeShape
-	inline [nativeInlineObjectSlots]Value
-	out    []Value
-	heap   compactHeap
+	frozen     bool
+	data       any
+	properties *nativeObjectProperties
+	shape      *nativeShape
+	inline     [nativeInlineObjectSlots]Value
+	out        []Value
+	heap       compactHeap
 }
 
 var (
@@ -304,9 +305,44 @@ func (o *nativeObject) rangeValues(fn func(string, NativeValue) bool) {
 		return
 	}
 	for i, name := range o.shape.names {
+		if o.properties != nil {
+			if _, hidden := o.properties.nonEnumerable[name]; hidden {
+				continue
+			}
+		}
 		value, ok := o.getSlot(i)
 		if !ok || !fn(name, value) {
 			return
 		}
 	}
+}
+
+type nativeAccessor struct{ getter, setter NativeValue }
+
+type nativeObjectProperties struct {
+	proto         *nativeObject
+	accessors     map[string]nativeAccessor
+	nonEnumerable map[string]struct{}
+	superPending  bool
+}
+
+func (o *nativeObject) hasProperty(name string) bool {
+	for current := o; current != nil; current = current.prototype() {
+		if _, ok := current.get(name); ok {
+			return true
+		}
+		if current.properties != nil {
+			if _, ok := current.properties.accessors[name]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (o *nativeObject) prototype() *nativeObject {
+	if o == nil || o.properties == nil {
+		return nil
+	}
+	return o.properties.proto
 }

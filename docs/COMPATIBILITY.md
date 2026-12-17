@@ -22,7 +22,7 @@ in that inventory, plus four extended syntax fixtures.
 | Export lists; dynamic import | Supported |
 | Destructuring; spread; rest parameters | Supported |
 | Switch; optional chaining; nullish coalescing | Supported |
-| Instance class methods; constructors; runtime enums | Supported |
+| Classes, prototypes, inheritance, `super`, accessors, `extends Error` family, constructors; runtime enums | Supported with gaps below |
 | Do-while; for-of; for-in; compound assignments | Supported |
 | Full ECMAScript standard library; host/module ecosystem; semantic edge cases | Not established |
 
@@ -47,10 +47,32 @@ TypeScript/installed-ESM integration fixture in `m10_typescript_test.go`.
 
 - Type annotations are erased; semantic type checking is not performed by
   `dou run`. Use the TypeScript checker separately.
-- Generators, runtime namespaces, full lexical block/TDZ semantics, class
-  inheritance/private fields/accessors, BigInt and Symbol remain gaps. Sparse
-  array holes, prototypes, property descriptors and complete coercion/Unicode
-  behavior are not implemented. Do not infer conformance from accepted syntax.
+- Generators and runtime namespaces remain gaps. Class gaps include `super.x`
+  property reads/writes (only `super.m()` calls work), `super[expr]`, `super` in
+  field initializers, computed class keys, static blocks, `#private`, the
+  `accessor` keyword, decorators, derived-class parameter properties without a
+  top-level `super(...)` statement, `extends` of plain function constructors,
+  `extends null`, non-Error built-in bases (Array, Map, Promise, and others),
+  `super` outside classes, and base constructors returning objects across a
+  derived chain. Reflection APIs (`Object.getPrototypeOf`,
+  `Object.defineProperty`, `Reflect`, `Proxy`) remain gaps. `Function.prototype`
+  `call` is missing; `apply` and `bind` are not claimed. Sparse array holes and
+  property descriptors remain incomplete.
+- For covered cases, operators, relational/equality operations, templates,
+  `String()`/`Number()` and property keys use `ToPrimitive` and invoke user
+  `valueOf`/`toString`. This is not general coercion conformance:
+  `Symbol.toPrimitive`, `Symbol` and `BigInt` are unsupported. `Object.create`
+  is unavailable, so null-prototype conversion cannot be exercised. `Array.join`,
+  `console.log` and default sort comparators ignore user conversion methods.
+  Unbounded recursion (plain calls, `valueOf`, getters, setters and `new`
+  recursion) can terminate the process with a Go stack overflow. Do not infer
+  conformance from accepted syntax.
+- Classes are `typeof "function"`; class declarations have TDZ behavior.
+  Instance methods live on the prototype, not as own per-instance properties,
+  and a bare extracted method receives `this === undefined`.
+- Observable lexical semantics now include TDZ `ReferenceError`, immutable
+  `const`, and block-scoped `let`/`const`/`class`/`function` bindings. Per-iteration
+  closure bindings are implemented for classic `for`, `for-of` and `for-in`.
 - RegExp uses Go's linear-time regex implementation: ECMAScript-specific
   constructs such as backreferences/lookaround are rejected, and flags,
   Unicode, matching offsets and replacement edge cases are not fully equivalent.

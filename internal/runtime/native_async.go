@@ -219,6 +219,7 @@ func (f *nativeFrame) startAsyncFunction(function *nativeFunction, args []Native
 		module:     function.module,
 		path:       function.path,
 		env:        env,
+		rootEnv:    env,
 		code:       function.code,
 		completion: completion,
 	}

@@ -145,6 +145,19 @@ func (l *completeTypeScriptLowerer) lowerForEachStatement(node TypeScriptNode, v
 		return nil, err
 	}
 	loopBody := append(binding, body...)
+	if declarationList != nil && declarationList.Flags&(typeScriptNodeFlagLet|typeScriptNodeFlagConst) != 0 {
+		kind := "let"
+		if declarationList.Flags&typeScriptNodeFlagConst != 0 {
+			kind = "const"
+		}
+		for i, statement := range loopBody {
+			if declaration, ok := statement.(VarDecl); ok {
+				declaration.Kind = kind
+				loopBody[i] = declaration
+			}
+		}
+		loopBody = []Statement{BlockStmt{Body: loopBody, Scope: true}}
+	}
 	return []Statement{
 		VarDecl{Name: itemsName, Value: CallExpr{Callee: Identifier{Name: materializer}, Args: []Expression{source}}},
 		ForStmt{

@@ -30,6 +30,9 @@ const (
 	TypeScriptKindQuestionQuestionToken         TypeScriptSyntaxKind = 60
 	TypeScriptKindEqualsToken                   TypeScriptSyntaxKind = 63
 	TypeScriptKindExportKeyword                 TypeScriptSyntaxKind = 94
+	TypeScriptKindExtendsKeyword                TypeScriptSyntaxKind = 95
+	TypeScriptKindSuperKeyword                  TypeScriptSyntaxKind = 107
+	TypeScriptKindImplementsKeyword             TypeScriptSyntaxKind = 118
 	TypeScriptKindFalseKeyword                  TypeScriptSyntaxKind = 96
 	TypeScriptKindInstanceOfKeyword             TypeScriptSyntaxKind = 103
 	TypeScriptKindNullKeyword                   TypeScriptSyntaxKind = 105
@@ -39,6 +42,8 @@ const (
 	TypeScriptKindTypeKeyword                   TypeScriptSyntaxKind = 156
 	TypeScriptKindParameter                     TypeScriptSyntaxKind = 170
 	TypeScriptKindMethodDeclaration             TypeScriptSyntaxKind = 175
+	TypeScriptKindGetAccessor                   TypeScriptSyntaxKind = 178
+	TypeScriptKindSetAccessor                   TypeScriptSyntaxKind = 179
 	TypeScriptKindConstructor                   TypeScriptSyntaxKind = 177
 	TypeScriptKindArrayLiteralExpression        TypeScriptSyntaxKind = 210
 	TypeScriptKindObjectLiteralExpression       TypeScriptSyntaxKind = 211
@@ -52,6 +57,8 @@ const (
 	TypeScriptKindPostfixUnaryExpression        TypeScriptSyntaxKind = 226
 	TypeScriptKindBinaryExpression              TypeScriptSyntaxKind = 227
 	TypeScriptKindConditionalExpression         TypeScriptSyntaxKind = 228
+	TypeScriptKindClassExpression               TypeScriptSyntaxKind = 232
+	TypeScriptKindExpressionWithTypeArguments   TypeScriptSyntaxKind = 234
 	TypeScriptKindTemplateExpression            TypeScriptSyntaxKind = 229
 	TypeScriptKindOmittedExpression             TypeScriptSyntaxKind = 233
 	TypeScriptKindAsExpression                  TypeScriptSyntaxKind = 235

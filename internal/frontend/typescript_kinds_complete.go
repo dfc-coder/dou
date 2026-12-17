@@ -28,6 +28,11 @@ const (
 	TypeScriptKindImportKeyword        TypeScriptSyntaxKind = 101
 	TypeScriptKindThisKeyword          TypeScriptSyntaxKind = 109
 	TypeScriptKindPropertyDeclaration  TypeScriptSyntaxKind = 173
+	TypeScriptKindPrivateIdentifier    TypeScriptSyntaxKind = 80
+	TypeScriptKindIndexSignature       TypeScriptSyntaxKind = 182
+	TypeScriptKindDeclareKeyword       TypeScriptSyntaxKind = 137
+	TypeScriptKindAbstractKeyword      TypeScriptSyntaxKind = 127
+	TypeScriptKindAccessorKeyword      TypeScriptSyntaxKind = 128
 	TypeScriptKindObjectBindingPattern TypeScriptSyntaxKind = 207
 	TypeScriptKindArrayBindingPattern  TypeScriptSyntaxKind = 208
 	TypeScriptKindBindingElement       TypeScriptSyntaxKind = 209

@@ -29,9 +29,11 @@ func TestECMAScriptDifferential(t *testing.T) {
 		source string
 	}{
 		{"falsy while", `let n = 0; while (false) { n++ } while (0) { n++ } while ("") { n++ } while (null) { n++ } while (undefined) { n++ } console.log(n)`},
+		{"core coercion", `const key={toString(){return "k"}};const o={};o[key]=1;console.log(({valueOf(){return 42}})+1,[1]==1,String(1e21),"0x1F"*1,o.k)`},
 		{"short circuit", `let n = 0; function hit() { n++; return 7 } false && hit(); true || hit(); console.log(n, true && 3, false || 4)`},
 		{"conditional", `let n = 0; function hit() { n++; return 9 } console.log(true ? 5 : hit(), false ? hit() : 6, n)`},
 		{"loop control", `let n = 0; for (let i = 0; i < 6; i++) { if (i === 2) continue; if (i === 5) break; n = n + i } console.log(n)`},
+		{"lexical scope TDZ shadow closure", `let x=1;{let x=2;console.log(x)}try{console.log(y)}catch(e){console.log(e.name)}let y=3;const fs=[];for(let i=0;i<3;i++)fs.push(()=>i);console.log(x,fs.map(f=>f()).join())`},
 		{"exception", `try { throw new TypeError("boom") } catch (err) { console.log(err.name, err.message) }`},
 		{"promise", `console.log(await Promise.resolve(42))`},
 		{"nullish selection", `let n = 0; function hit() { n++; return 17 } console.log(null ?? hit(), 0 ?? hit(), n)`},
@@ -44,6 +46,9 @@ func TestECMAScriptDifferential(t *testing.T) {
 		{"M10 numeric standard library", `console.log(Number("42"),String(42),Boolean(0),parseInt("101",2),parseFloat("1.25foo"),isNaN("oops"),Number.isInteger(2),Math.sqrt(16),Math.pow(2,3),Math.max(1,8),Math.round(-1.5),Math.abs(-4),Infinity)`},
 		{"M10 IIFE and named expression", `const f=function factorial(n){return n===0?1:n*factorial(n-1)}; console.log((function(x){return x+1})(41),f(5),await (async()=>42)())`},
 		{"M10 constructors and receiver", `class A{value;static n=42;constructor(x){this.value=x} get(){return this.value}}const a=new A(7); const o={value:9,get(){return this.value}};console.log(a.get(),A.n,a instanceof A,o.get())`},
+		{"class inheritance and Error", `class A{constructor(x){this._x=x}get x(){return this._x}set x(v){this._x=v}m(){return "A"}static s(){return "S"}}class B extends A{constructor(x){super(x)}m(){return super.m()+"B"}static t(){return super.s()+"T"}}const b=new B(2);b.x=3;class E extends Error{}const e=new E("boom");console.log(b.m(),B.t(),b.x,b instanceof A,e instanceof E,e instanceof Error,String(e),e.toString())`},
+		{"finally scope on throw and loop exits", `function f(){let a=1;try{throw "X"}finally{console.log("fin",a)}}try{f()}catch(e){console.log("caught",e)}const r=[];for(const i of [1,2,3]){try{const j=i;if(j==2)continue;r.push(j)}finally{r.push("f")}}console.log(r.join())`},
+		{"var scopes and constructor parameter prologue", `function g(){try{throw new Error("x")}catch(e){var m=e.message}return m}function k(){for(const x of [1,2,3]){var last=x}return last}class A{constructor(a=2,...r){console.log(a,r.length)}}console.log(g(),k());new A();new A(7,8,9)`},
 		{"M10 finally abrupt completion", `let s="";function f(){try{return 42}finally{s+="x"}}console.log(f(),s);try{try{throw new Error("bad")}finally{console.log("clean")}}catch(e){console.log(e.message)};for(let i=0;i<3;i++){try{if(i===1)continue;if(i===2)break;console.log(i)}finally{console.log("end",i)}}`},
 		{"M10 finally overrides and nested", `function f(){try{return 1}finally{return 2}};console.log(f());function g(){try{try{return 4}finally{console.log("inner")}}finally{console.log("outer")}}console.log(g());try{try{throw 1}finally{throw 2}}catch(e){console.log(e)}`},
 		{"M10 operators and object deletion", `const o={x:1};console.log(1=="1",1!=2,2**3,5&3,5|2,5^1,1<<3,8>>2,-1>>>31,~3,+"3","x" in o,delete o.x,typeof missing)`},

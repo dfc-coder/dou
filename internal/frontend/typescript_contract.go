@@ -2,7 +2,10 @@ package frontend
 
 import "fmt"
 
-const typeScriptNodeFlagLet uint32 = 1 << 0
+const (
+	typeScriptNodeFlagLet   uint32 = 1 << 0
+	typeScriptNodeFlagConst uint32 = 1 << 1
+)
 
 // ValidateTypeScriptRuntimeContract enforces Dou-owned runtime constraints from
 // Microsoft's official AST. It must not lex or parse TypeScript source again.

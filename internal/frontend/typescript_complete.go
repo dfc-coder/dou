@@ -66,24 +66,36 @@ func LowerCompleteTypeScriptSourceFile(source *TypeScriptSourceFile) (NativeProg
 }
 
 type completeTypeScriptLowerer struct {
-	source           *TypeScriptSourceFile
-	base             *typeScriptRuntimeLowerer
-	temp             int
-	thisBinding      string
-	classNames       map[string]struct{}
-	syntheticImports []ImportDecl
-	dynamicSeen      map[string]string
+	source              *TypeScriptSourceFile
+	base                *typeScriptRuntimeLowerer
+	temp                int
+	classNames          map[string]struct{}
+	syntheticImports    []ImportDecl
+	dynamicSeen         map[string]string
+	derivedCtor         bool
+	className           string
+	staticMember        bool
+	staticField         bool
+	classOverride       string
+	classDisplayName    string
+	classDisplayNameSet bool
 }
 
-func (l *completeTypeScriptLowerer) child(thisBinding string) *completeTypeScriptLowerer {
+func (l *completeTypeScriptLowerer) child() *completeTypeScriptLowerer {
 	return &completeTypeScriptLowerer{
-		source:           l.source,
-		base:             l.base,
-		temp:             l.temp,
-		thisBinding:      thisBinding,
-		classNames:       l.classNames,
-		syntheticImports: l.syntheticImports,
-		dynamicSeen:      l.dynamicSeen,
+		source:              l.source,
+		base:                l.base,
+		temp:                l.temp,
+		classNames:          l.classNames,
+		syntheticImports:    l.syntheticImports,
+		dynamicSeen:         l.dynamicSeen,
+		derivedCtor:         l.derivedCtor,
+		className:           l.className,
+		staticMember:        l.staticMember,
+		staticField:         l.staticField,
+		classOverride:       l.classOverride,
+		classDisplayName:    l.classDisplayName,
+		classDisplayNameSet: l.classDisplayNameSet,
 	}
 }
 
@@ -128,6 +140,9 @@ func (l *completeTypeScriptLowerer) lowerStatement(node TypeScriptNode) ([]State
 		return l.lowerEnum(node)
 	case TypeScriptKindVariableStatement:
 		return l.lowerVariableStatement(node)
+	case TypeScriptKindBlock:
+		body, err := l.lowerBlock(node)
+		return oneStatement(BlockStmt{Body: body}, err)
 	case TypeScriptKindFunctionDeclaration:
 		stmt, ok, err := l.lowerFunction(node)
 		if err != nil || !ok {
@@ -442,6 +457,12 @@ func (l *completeTypeScriptLowerer) lowerVariableStatement(node TypeScriptNode) 
 }
 
 func (l *completeTypeScriptLowerer) lowerVariableDeclarationList(node TypeScriptNode, exported bool) ([]Statement, error) {
+	kind := "var"
+	if node.Flags&typeScriptNodeFlagConst != 0 {
+		kind = "const"
+	} else if node.Flags&typeScriptNodeFlagLet != 0 {
+		kind = "let"
+	}
 	list, err := l.base.lastDirectNodeList(node)
 	if err != nil || list == nil {
 		if err == nil {
@@ -478,7 +499,16 @@ func (l *completeTypeScriptLowerer) lowerVariableDeclarationList(node TypeScript
 		}
 		var value Expression = UndefinedLiteral{}
 		if ok && initializerNode.Index != nameNode.Index {
-			value, err = l.lowerExpression(initializerNode)
+			if initializerNode.Kind == TypeScriptKindClassExpression && nameNode.Kind == TypeScriptKindIdentifier {
+				l.classOverride, err = l.source.StringValue(*nameNode)
+				if err != nil {
+					return nil, err
+				}
+				value, err = l.lowerExpression(initializerNode)
+				l.classOverride = ""
+			} else {
+				value, err = l.lowerExpression(initializerNode)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -488,7 +518,7 @@ func (l *completeTypeScriptLowerer) lowerVariableDeclarationList(node TypeScript
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, VarDecl{Name: name, Value: value, Exported: exported})
+			out = append(out, VarDecl{Name: name, Value: value, Kind: kind, Exported: exported})
 			continue
 		}
 		temp := l.tmp("destructure")
@@ -759,158 +789,255 @@ func (l *completeTypeScriptLowerer) restPrelude(name string, start int) []Statem
 
 func (l *completeTypeScriptLowerer) lowerClass(node TypeScriptNode) ([]Statement, error) {
 	nameNode, ok, err := l.base.firstDirectChildOfKind(node, TypeScriptKindIdentifier)
-	if err != nil || !ok {
-		if err == nil {
-			err = l.base.gap(node, "class name")
-		}
-		return nil, err
-	}
-	lists, err := l.base.directChildrenOfKind(node, TypeScriptKindNodeList)
 	if err != nil {
 		return nil, err
 	}
-	for _, list := range lists {
-		members, err := l.source.Children(list.Index)
+	name := l.classOverride
+	if ok {
+		name, err = l.source.StringValue(nameNode)
 		if err != nil {
 			return nil, err
 		}
-		for _, m := range members {
-			if m.Kind == TypeScriptKindHeritageClause && m.Data&0x01000000 == 0 {
-				return nil, l.base.gap(m, "class inheritance")
-			}
-		}
-	}
-	className, err := l.source.StringValue(nameNode)
-	if err != nil {
-		return nil, err
+	} else if name == "" {
+		name = l.tmp("class")
 	}
 	membersList, err := l.base.lastDirectNodeList(node)
 	if err != nil {
 		return nil, err
 	}
-	var constructor *TypeScriptNode
-	staticFields := []TypeScriptNode{}
-	instanceMethods := []TypeScriptNode{}
-	staticMethods := []TypeScriptNode{}
-	fields := []TypeScriptNode{}
+	var ctor *TypeScriptNode
+	var fields, staticFields, methods []TypeScriptNode
 	if membersList != nil {
-		members, err := l.source.Children(membersList.Index)
-		if err != nil {
-			return nil, err
+		members, e := l.source.Children(membersList.Index)
+		if e != nil {
+			return nil, e
 		}
 		for i := range members {
-			member := members[i]
-			switch member.Kind {
+			m := members[i]
+			switch m.Kind {
 			case TypeScriptKindConstructor:
-				candidate := member
-				constructor = &candidate
-			case TypeScriptKindMethodDeclaration:
-				if l.base.hasImmediateKind(member, TypeScriptKindStaticKeyword) {
-					staticMethods = append(staticMethods, member)
-				} else {
-					instanceMethods = append(instanceMethods, member)
-				}
+				c := m
+				ctor = &c
+			case TypeScriptKindIndexSignature:
+				continue
 			case TypeScriptKindPropertyDeclaration:
-				if !l.base.hasImmediateKind(member, TypeScriptKindStaticKeyword) {
-					fields = append(fields, member)
-				} else {
-					staticFields = append(staticFields, member)
+				if l.base.hasImmediateKind(m, TypeScriptKindDeclareKeyword) || l.base.hasImmediateKind(m, TypeScriptKindAbstractKeyword) {
+					continue
 				}
+				if l.base.hasImmediateKind(m, TypeScriptKindAccessorKeyword) {
+					return nil, l.base.gap(m, "accessor class field")
+				}
+				if l.base.hasImmediateKind(m, TypeScriptKindStaticKeyword) {
+					staticFields = append(staticFields, m)
+				} else {
+					fields = append(fields, m)
+				}
+			case TypeScriptKindMethodDeclaration, TypeScriptKindGetAccessor, TypeScriptKindSetAccessor:
+				if _, hasBody, _ := l.base.firstDirectChildOfKind(m, TypeScriptKindBlock); !hasBody {
+					continue
+				}
+				methods = append(methods, m)
+			case TypeScriptKindHeritageClause:
+				continue
 			default:
-				return nil, l.base.gap(member, "class member")
+				return nil, l.base.gap(m, "class member")
 			}
 		}
 	}
-	instance := l.tmp("instance")
-	factoryParams := []string{}
-	factoryPrelude := []Statement{}
-	constructorBody := []Statement{}
-	if constructor != nil {
-		factoryParams, factoryPrelude, err = l.lowerParameters(*constructor)
+	var ctorFn Expression = UndefinedLiteral{}
+	ctorBody := []Statement{}
+	params := []string{}
+	var parameterPrelude []Statement
+	derivedCtor := classHeritage(l.source, node) != nil
+	if ctor != nil {
+		params, parameterPrelude, err = l.lowerParameters(*ctor)
 		if err != nil {
 			return nil, err
 		}
-		block, ok, err := l.base.firstDirectChildOfKind(*constructor, TypeScriptKindBlock)
-		if err != nil || !ok {
-			if err == nil {
-				err = l.base.gap(*constructor, "constructor body")
+		block, yes, e := l.base.firstDirectChildOfKind(*ctor, TypeScriptKindBlock)
+		if e != nil || !yes {
+			if e == nil {
+				e = l.base.gap(*ctor, "constructor body")
 			}
-			return nil, err
+			return nil, e
 		}
-		child := l.child(instance)
-		constructorBody, err = child.lowerBlock(block)
+		child := l.child()
+		child.derivedCtor = derivedCtor
+		child.className = name
+		ctorBody, e = child.lowerBlock(block)
 		l.sync(child)
-		if err != nil {
-			return nil, err
+		if e != nil {
+			return nil, e
 		}
+		ctorBody = append(parameterPrelude, ctorBody...)
 	}
-	instanceProps := []ObjectProperty{}
-	for _, method := range instanceMethods {
-		methodName, fn, err := l.lowerClassMethod(method, instance)
-		if err != nil {
-			return nil, err
+	fieldBody := []Statement{}
+	parameterPropertyFields := []Statement{}
+	for _, f := range fields {
+		key, val, e := l.lowerClassField(f, "")
+		if e != nil {
+			return nil, e
 		}
-		instanceProps = append(instanceProps, ObjectProperty{Name: methodName, Value: fn})
+		fieldBody = append(fieldBody, ExprStmt{Expr: AssignmentExpr{Target: MemberExpr{Object: Identifier{Name: "this"}, Property: key}, Value: val}})
 	}
-	factoryBody := []Statement{VarDecl{Name: instance, Value: ObjectLiteral{Properties: instanceProps}}}
-	factoryBody = append(factoryBody, ExprStmt{Expr: AssignmentExpr{Target: MemberExpr{Object: Identifier{Name: instance}, Property: "__dou_class"}, Value: Identifier{Name: className}}})
-
-	for _, field := range fields {
-		key, value, err := l.lowerClassField(field, instance)
-		if err != nil {
-			return nil, err
-		}
-		factoryBody = append(factoryBody, ExprStmt{Expr: AssignmentExpr{Target: MemberExpr{Object: Identifier{Name: instance}, Property: key}, Value: value}})
-	}
-	factoryBody = append(factoryBody, factoryPrelude...)
-	if constructor != nil {
-		lists, err := l.base.directChildrenOfKind(*constructor, TypeScriptKindNodeList)
-		if err != nil {
-			return nil, err
+	if ctor != nil {
+		lists, e := l.base.directChildrenOfKind(*ctor, TypeScriptKindNodeList)
+		if e != nil {
+			return nil, e
 		}
 		for _, list := range lists {
-			params, err := l.source.Children(list.Index)
-			if err != nil {
-				return nil, err
+			ps, e := l.source.Children(list.Index)
+			if e != nil {
+				return nil, e
 			}
-			for _, param := range params {
-				if param.Kind != TypeScriptKindParameter {
+			paramAssignments := []Statement{}
+			for _, p := range ps {
+				if p.Kind != TypeScriptKindParameter {
 					continue
 				}
-				if !l.base.hasImmediateKind(param, TypeScriptKindPrivateKeyword) && !l.base.hasImmediateKind(param, TypeScriptKindPublicKeyword) && !l.base.hasImmediateKind(param, TypeScriptKindProtectedKeyword) && !l.base.hasImmediateKind(param, TypeScriptKindReadonlyKeyword) {
+				if !l.base.hasImmediateKind(p, TypeScriptKindPrivateKeyword) && !l.base.hasImmediateKind(p, TypeScriptKindPublicKeyword) && !l.base.hasImmediateKind(p, TypeScriptKindProtectedKeyword) && !l.base.hasImmediateKind(p, TypeScriptKindReadonlyKeyword) {
 					continue
 				}
-				id, ok, err := l.base.firstDirectChildOfKind(param, TypeScriptKindIdentifier)
-				if err != nil || !ok {
-					return nil, l.base.gap(param, "parameter property")
+				id, yes, e := l.base.firstDirectChildOfKind(p, TypeScriptKindIdentifier)
+				if e != nil || !yes {
+					continue
 				}
-				key, err := l.source.StringValue(id)
-				if err != nil {
-					return nil, err
+				k, e := l.source.StringValue(id)
+				if e != nil {
+					return nil, e
 				}
-				factoryBody = append(factoryBody, ExprStmt{Expr: AssignmentExpr{Target: MemberExpr{Object: Identifier{Name: instance}, Property: key}, Value: Identifier{Name: key}}})
+				parameterPropertyFields = append(parameterPropertyFields, ExprStmt{Expr: AssignmentExpr{Target: MemberExpr{Object: Identifier{Name: "this"}, Property: k}, Value: UndefinedLiteral{}}})
+				paramAssignments = append(paramAssignments, ExprStmt{Expr: AssignmentExpr{Target: MemberExpr{Object: Identifier{Name: "this"}, Property: k}, Value: Identifier{Name: k}}})
+			}
+			if len(paramAssignments) > 0 {
+				if derivedCtor {
+					inserted := false
+					for i, stmt := range ctorBody {
+						block, ok := stmt.(BlockStmt)
+						if !ok {
+							continue
+						}
+						for j, nested := range block.Body {
+							if expr, ok := nested.(ExprStmt); ok {
+								if call, ok := expr.Expr.(CallExpr); ok {
+									if callee, ok := call.Callee.(Identifier); ok && callee.Name == "__dou_super_call" {
+										at := j + 1
+										block.Body = append(block.Body[:at], append(paramAssignments, block.Body[at:]...)...)
+										ctorBody[i] = block
+										inserted = true
+										break
+									}
+								}
+							}
+						}
+						if inserted {
+							break
+						}
+					}
+					if !inserted {
+						return nil, l.base.gap(*ctor, "parameter properties with non-top-level super")
+					}
+				} else {
+					at := len(parameterPrelude)
+					ctorBody = append(ctorBody[:at], append(paramAssignments, ctorBody[at:]...)...)
+				}
 			}
 		}
 	}
-	factoryBody = append(factoryBody, constructorBody...)
-	factoryBody = append(factoryBody, ReturnStmt{Value: Identifier{Name: instance}})
-	classProps := []ObjectProperty{{Name: "__dou_construct", Value: ArrowFunction{Params: factoryParams, Body: factoryBody}}}
-	for _, method := range staticMethods {
-		methodName, fn, err := l.lowerClassMethod(method, className)
-		if err != nil {
-			return nil, err
-		}
-		classProps = append(classProps, ObjectProperty{Name: methodName, Value: fn})
+	if ctor != nil {
+		ctorFn = FunctionExpr{Params: params, Body: ctorBody}
 	}
-	out := []Statement{VarDecl{Name: className, Value: ObjectLiteral{Properties: classProps}, Exported: l.base.hasImmediateKind(node, TypeScriptKindExportKeyword)}}
-	for _, field := range staticFields {
-		key, value, err := l.lowerClassField(field, className)
+	fieldBody = append(parameterPropertyFields, fieldBody...)
+	fieldsFn := Expression(UndefinedLiteral{})
+	if len(fieldBody) > 0 {
+		fieldsFn = FunctionExpr{Body: fieldBody}
+	}
+	parent := Expression(UndefinedLiteral{})
+	heritage := classHeritage(l.source, node)
+	hasParent := heritage != nil
+	if heritage != nil {
+		parent, err = l.lowerExpression(*heritage)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, ExprStmt{Expr: AssignmentExpr{Target: MemberExpr{Object: Identifier{Name: className}, Property: key}, Value: value}})
+	}
+	displayName := name
+	if l.classDisplayNameSet {
+		displayName = l.classDisplayName
+	}
+	create := CallExpr{Callee: Identifier{Name: "__dou_make_class"}, Args: []Expression{StringLiteral{Value: displayName}, parent, ctorFn, fieldsFn, BoolLiteral{Value: hasParent}}}
+	out := []Statement{VarDecl{Name: name, Value: create, Kind: "let", Exported: l.base.hasImmediateKind(node, TypeScriptKindExportKeyword)}}
+	for _, m := range methods {
+		memberLowerer := l.child()
+		memberLowerer.className = name
+		memberLowerer.staticMember = l.base.hasImmediateKind(m, TypeScriptKindStaticKeyword)
+		key, fn, e := memberLowerer.lowerClassMethod(m, "")
+		l.sync(memberLowerer)
+		if e != nil {
+			return nil, e
+		}
+		static := l.base.hasImmediateKind(m, TypeScriptKindStaticKeyword)
+		target := Expression(Identifier{Name: name})
+		if m.Kind == TypeScriptKindGetAccessor || m.Kind == TypeScriptKindSetAccessor {
+			getter, setter := Expression(UndefinedLiteral{}), Expression(UndefinedLiteral{})
+			if m.Kind == TypeScriptKindGetAccessor {
+				getter = fn
+			} else {
+				setter = fn
+			}
+			out = append(out, ExprStmt{Expr: CallExpr{Callee: Identifier{Name: "__dou_accessor"}, Args: []Expression{target, StringLiteral{Value: key}, getter, setter, BoolLiteral{Value: static}}}})
+		} else {
+			out = append(out, ExprStmt{Expr: CallExpr{Callee: Identifier{Name: "__dou_method"}, Args: []Expression{target, StringLiteral{Value: key}, fn, BoolLiteral{Value: static}}}})
+		}
+	}
+	for _, f := range staticFields {
+		key, val, e := l.lowerClassField(f, name)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, ExprStmt{Expr: AssignmentExpr{Target: MemberExpr{Object: Identifier{Name: name}, Property: key}, Value: val}})
 	}
 	return out, nil
+}
+
+func mustChildren(source *TypeScriptSourceFile, node TypeScriptNode) []TypeScriptNode {
+	children, _ := source.Children(node.Index)
+	return children
+}
+
+func classHeritage(source *TypeScriptSourceFile, classNode TypeScriptNode) *TypeScriptNode {
+	var findClause func(TypeScriptNode) *TypeScriptNode
+	findClause = func(node TypeScriptNode) *TypeScriptNode {
+		if node.Kind == TypeScriptKindHeritageClause {
+			if node.Data == 1 {
+				for _, clauseChild := range mustChildren(source, node) {
+					if clauseChild.Kind != TypeScriptKindNodeList {
+						continue
+					}
+					for _, item := range mustChildren(source, clauseChild) {
+						if item.Kind != TypeScriptKindExpressionWithTypeArguments {
+							continue
+						}
+						children := mustChildren(source, item)
+						if len(children) == 0 {
+							return nil
+						}
+						expression := children[0]
+						return &expression
+					}
+				}
+				return nil
+			}
+			return nil
+		}
+		for _, child := range mustChildren(source, node) {
+			if found := findClause(child); found != nil {
+				return found
+			}
+		}
+		return nil
+	}
+	return findClause(classNode)
 }
 
 func (l *completeTypeScriptLowerer) lowerClassField(field TypeScriptNode, thisName string) (string, Expression, error) {
@@ -920,13 +1047,22 @@ func (l *completeTypeScriptLowerer) lowerClassField(field TypeScriptNode, thisNa
 	}
 	var name TypeScriptNode
 	for _, child := range children {
-		if child.Kind == TypeScriptKindIdentifier || child.Kind == TypeScriptKindStringLiteral || child.Kind == TypeScriptKindNumericLiteral {
+		switch child.Kind {
+		case TypeScriptKindIdentifier, TypeScriptKindStringLiteral, TypeScriptKindNumericLiteral, TypeScriptKindComputedPropertyName, TypeScriptKindPrivateIdentifier:
 			name = child
+		}
+		if name.Index != 0 {
 			break
 		}
 	}
 	if name.Index == 0 {
 		return "", nil, l.base.gap(field, "class field")
+	}
+	if name.Kind == TypeScriptKindComputedPropertyName {
+		return "", nil, l.base.gap(name, "computed class field name")
+	}
+	if name.Kind == TypeScriptKindPrivateIdentifier {
+		return "", nil, l.base.gap(name, "private class field")
 	}
 	key, err := l.base.propertyName(name)
 	if err != nil {
@@ -939,7 +1075,12 @@ func (l *completeTypeScriptLowerer) lowerClassField(field TypeScriptNode, thisNa
 	if !ok || init.Index == name.Index {
 		return key, UndefinedLiteral{}, nil
 	}
-	child := l.child(thisName)
+	child := l.child()
+	if thisName != "" {
+		child.className = thisName
+		child.staticMember = true
+		child.staticField = true
+	}
 	value, err := child.lowerExpression(init)
 	l.sync(child)
 	return key, value, err
@@ -968,7 +1109,7 @@ func (l *completeTypeScriptLowerer) lowerClassMethod(node TypeScriptNode, thisNa
 		}
 		return "", nil, err
 	}
-	child := l.child(thisName)
+	child := l.child()
 	body, err := child.lowerBlock(block)
 	l.sync(child)
 	if err != nil {
@@ -978,7 +1119,7 @@ func (l *completeTypeScriptLowerer) lowerClassMethod(node TypeScriptNode, thisNa
 	if l.base.hasImmediateKind(node, TypeScriptKindAsyncKeyword) {
 		body = markNativeAsyncBody(body)
 	}
-	return name, ArrowFunction{Params: params, Body: body}, nil
+	return name, FunctionExpr{Params: params, Body: body}, nil
 }
 
 func (l *completeTypeScriptLowerer) lowerEnum(node TypeScriptNode) ([]Statement, error) {
@@ -1077,7 +1218,11 @@ func (l *completeTypeScriptLowerer) lowerBlock(node TypeScriptNode) ([]Statement
 	if err != nil {
 		return nil, err
 	}
-	return l.lowerStatementItems(items)
+	body, err := l.lowerStatementItems(items)
+	if err != nil {
+		return nil, err
+	}
+	return []Statement{BlockStmt{Body: body, Scope: true}}, nil
 }
 
 func (l *completeTypeScriptLowerer) lowerBody(node TypeScriptNode) ([]Statement, error) {
@@ -1151,6 +1296,23 @@ func (l *completeTypeScriptLowerer) lowerWhile(node TypeScriptNode) (WhileStmt, 
 	return WhileStmt{Condition: cond, Body: statements}, err
 }
 
+func (l *completeTypeScriptLowerer) containsClosure(node TypeScriptNode) (bool, error) {
+	if node.Kind == TypeScriptKindArrowFunction || node.Kind == TypeScriptKindFunctionExpression || node.Kind == TypeScriptKindClassExpression {
+		return true, nil
+	}
+	children, err := l.source.Children(node.Index)
+	if err != nil {
+		return false, err
+	}
+	for _, child := range children {
+		found, err := l.containsClosure(child)
+		if err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
+}
+
 func (l *completeTypeScriptLowerer) lowerFor(node TypeScriptNode) (ForStmt, error) {
 	children, err := l.source.Children(node.Index)
 	if err != nil {
@@ -1207,7 +1369,12 @@ func (l *completeTypeScriptLowerer) lowerFor(node TypeScriptNode) (ForStmt, erro
 		return ForStmt{}, err
 	}
 	bodyStatements, err := l.lowerBody(*body)
-	return ForStmt{Init: init, Condition: condition, Post: post, Body: bodyStatements}, err
+	scope := declarations != nil && declarations.Flags&(typeScriptNodeFlagLet|typeScriptNodeFlagConst) != 0
+	perIteration := false
+	if scope {
+		perIteration, err = l.containsClosure(node)
+	}
+	return ForStmt{Init: init, Condition: condition, Post: post, Body: bodyStatements, Scope: scope, PerIteration: perIteration}, err
 }
 
 func (l *completeTypeScriptLowerer) lowerSwitch(node TypeScriptNode) ([]Statement, error) {
@@ -1305,7 +1472,7 @@ func (l *completeTypeScriptLowerer) lowerSwitch(node TypeScriptNode) ([]Statemen
 	}
 	loopBody = append(loopBody, BreakStmt{})
 	out = append(out, WhileStmt{Condition: BoolLiteral{Value: true}, Body: loopBody})
-	return out, nil
+	return []Statement{BlockStmt{Body: out, Scope: true}}, nil
 }
 
 func (l *completeTypeScriptLowerer) lowerTry(node TypeScriptNode) (TryCatchStmt, error) {
@@ -1370,16 +1537,50 @@ func (l *completeTypeScriptLowerer) lowerTry(node TypeScriptNode) (TryCatchStmt,
 		return TryCatchStmt{}, l.base.gap(*catchClause, "catch block")
 	}
 	catchBody, err := l.lowerBlock(*block)
-	return TryCatchStmt{TryBody: tryBody, CatchName: name, CatchBody: catchBody, FinallyBody: finallyBody, HasFinally: finallyBlock != nil}, err
+	return TryCatchStmt{TryBody: tryBody, CatchName: name, CatchBody: catchBody, FinallyBody: finallyBody, HasFinally: finallyBlock != nil, CatchScope: true}, err
 }
 
 func (l *completeTypeScriptLowerer) lowerExpression(node TypeScriptNode) (Expression, error) {
 	switch node.Kind {
 	case TypeScriptKindThisKeyword:
-		if l.thisBinding == "" {
-			return Identifier{Name: "this"}, nil
+		if l.staticField {
+			return Identifier{Name: l.className}, nil
 		}
-		return Identifier{Name: l.thisBinding}, nil
+		if l.derivedCtor {
+			return CallExpr{Callee: Identifier{Name: "__dou_this"}, Args: []Expression{Identifier{Name: "this"}}}, nil
+		}
+		return Identifier{Name: "this"}, nil
+	case TypeScriptKindClassExpression:
+		nameNode, named, err := l.base.firstDirectChildOfKind(node, TypeScriptKindIdentifier)
+		if err != nil {
+			return nil, err
+		}
+		name := ""
+		inferredName := ""
+		if named {
+			name, err = l.source.StringValue(nameNode)
+			if err != nil {
+				return nil, err
+			}
+			inferredName = name
+		} else if l.classOverride != "" {
+			name = l.classOverride
+			inferredName = name
+		} else {
+			name = l.tmp("class")
+		}
+		inner := l.child()
+		inner.classOverride = name
+		inner.classDisplayName = inferredName
+		inner.classDisplayNameSet = true
+		inner.className = name
+		statements, err := inner.lowerClass(node)
+		l.sync(inner)
+		if err != nil {
+			return nil, err
+		}
+		statements = append(statements, ReturnStmt{Value: Identifier{Name: name}})
+		return CallExpr{Callee: FunctionExpr{Body: statements}}, nil
 	case TypeScriptKindArrayLiteralExpression:
 		return l.lowerArray(node)
 	case TypeScriptKindObjectLiteralExpression:
@@ -1676,12 +1877,46 @@ func (l *completeTypeScriptLowerer) lowerCall(node TypeScriptNode) (Expression, 
 			return l.lowerDynamicImport(node)
 		}
 	}
+	superCallee, hasSuperCallee, superErr := l.base.firstDirectChildOfKind(node, TypeScriptKindSuperKeyword)
+	if superErr != nil {
+		return nil, superErr
+	}
+	if hasSuperCallee && superCallee.Kind == TypeScriptKindSuperKeyword && l.derivedCtor {
+		args, spread, err := l.lowerArguments(node)
+		if err != nil {
+			return nil, err
+		}
+		if spread {
+			return nil, l.base.gap(node, "spread super call")
+		}
+		callArgs := []Expression{Identifier{Name: l.className}, Identifier{Name: "this"}}
+		callArgs = append(callArgs, args...)
+		return CallExpr{Callee: Identifier{Name: "__dou_super_call"}, Args: callArgs}, nil
+	}
 	calleeNode, ok, err := l.firstExpressionChild(node)
 	if err != nil || !ok {
 		if err == nil {
 			err = l.base.gap(node, "call target")
 		}
 		return nil, err
+	}
+	if calleeNode.Kind == TypeScriptKindPropertyAccessExpression {
+		calleeChildren, childErr := l.source.Children(calleeNode.Index)
+		if childErr == nil && len(calleeChildren) > 1 && calleeChildren[0].Kind == TypeScriptKindSuperKeyword {
+			name, nameErr := l.source.StringValue(calleeChildren[len(calleeChildren)-1])
+			if nameErr == nil {
+				args, spread, argsErr := l.lowerArguments(node)
+				if argsErr != nil {
+					return nil, argsErr
+				}
+				if spread {
+					return nil, l.base.gap(node, "spread super method call")
+				}
+				callArgs := []Expression{Identifier{Name: l.className}, BoolLiteral{Value: l.staticMember}, Identifier{Name: "this"}, StringLiteral{Value: name}}
+				callArgs = append(callArgs, args...)
+				return CallExpr{Callee: Identifier{Name: "__dou_super_call_method"}, Args: callArgs}, nil
+			}
+		}
 	}
 	callee, err := l.lowerExpression(calleeNode)
 	if err != nil {
@@ -1739,15 +1974,7 @@ func (l *completeTypeScriptLowerer) lowerNew(node TypeScriptNode) (Expression, e
 	if err != nil {
 		return nil, err
 	}
-	if id, ok := callee.(Identifier); ok {
-		if _, isClass := l.classNames[id.Name]; isClass {
-			construct := MemberExpr{Object: id, Property: "__dou_construct"}
-			if spread {
-				return CallExpr{Callee: Identifier{Name: "__dou_apply"}, Args: []Expression{construct, l.buildSpreadArray(args)}}, nil
-			}
-			return CallExpr{Callee: construct, Args: args}, nil
-		}
-	}
+
 	if spread {
 		return nil, l.base.gap(node, "spread arguments to native constructor")
 	}
@@ -1916,16 +2143,22 @@ func (l *completeTypeScriptLowerer) lowerObject(node TypeScriptNode) (Expression
 				return nil, err
 			}
 			current = append(current, ObjectProperty{Name: name, Value: Identifier{Name: name}})
-		case TypeScriptKindMethodDeclaration:
-			id, ok, err := l.base.firstDirectChildOfKind(item, TypeScriptKindIdentifier)
-			if err != nil || !ok {
+		case TypeScriptKindMethodDeclaration, TypeScriptKindGetAccessor, TypeScriptKindSetAccessor:
+			children, err := l.source.Children(item.Index)
+			if err != nil || len(children) == 0 {
 				return nil, l.base.gap(item, "object method name")
 			}
-			name, err := l.source.StringValue(id)
+			name, err := l.base.propertyName(children[0])
 			if err != nil {
 				return nil, err
 			}
-			child := l.child("")
+			kind := ""
+			if item.Kind == TypeScriptKindGetAccessor {
+				kind = "get"
+			} else if item.Kind == TypeScriptKindSetAccessor {
+				kind = "set"
+			}
+			child := l.child()
 			params, prelude, err := child.lowerParameters(item)
 			if err != nil {
 				return nil, err
@@ -1943,7 +2176,7 @@ func (l *completeTypeScriptLowerer) lowerObject(node TypeScriptNode) (Expression
 			if l.base.hasImmediateKind(item, TypeScriptKindAsyncKeyword) {
 				body = markNativeAsyncBody(body)
 			}
-			current = append(current, ObjectProperty{Name: name, Value: FunctionExpr{Params: params, Body: body}})
+			current = append(current, ObjectProperty{Name: name, Value: FunctionExpr{Params: params, Body: body}, Kind: kind})
 		case TypeScriptKindSpreadAssignment:
 			flush()
 			child, ok, err := l.firstExpressionChild(item)
@@ -1974,7 +2207,7 @@ func (l *completeTypeScriptLowerer) lowerFunctionExpression(node TypeScriptNode)
 	if l.base.hasImmediateKind(node, TypeScriptKindAsteriskToken) {
 		return nil, l.base.gap(node, "generator function")
 	}
-	child := l.child("")
+	child := l.child()
 	params, prelude, err := child.lowerParameters(node)
 	if err != nil {
 		return nil, err
@@ -2090,7 +2323,7 @@ func isCompleteRuntimeExpression(kind TypeScriptSyntaxKind) bool {
 		return true
 	}
 	switch kind {
-	case TypeScriptKindThisKeyword, TypeScriptKindSpreadElement, TypeScriptKindFunctionExpression, TypeScriptKindDeleteExpression, TypeScriptKindRegularExpressionLiteral:
+	case TypeScriptKindThisKeyword, TypeScriptKindSpreadElement, TypeScriptKindFunctionExpression, TypeScriptKindClassExpression, TypeScriptKindDeleteExpression, TypeScriptKindRegularExpressionLiteral:
 		return true
 	default:
 		return false

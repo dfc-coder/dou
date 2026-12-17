@@ -275,6 +275,12 @@ func (l *typeScriptRuntimeLowerer) lowerVariableStatement(node TypeScriptNode) (
 }
 
 func (l *typeScriptRuntimeLowerer) lowerVariableDeclarationList(node TypeScriptNode, exported bool) ([]Statement, error) {
+	kind := "var"
+	if node.Flags&typeScriptNodeFlagConst != 0 {
+		kind = "const"
+	} else if node.Flags&typeScriptNodeFlagLet != 0 {
+		kind = "let"
+	}
 	list, err := l.lastDirectNodeList(node)
 	if err != nil {
 		return nil, err
@@ -313,7 +319,7 @@ func (l *typeScriptRuntimeLowerer) lowerVariableDeclarationList(node TypeScriptN
 		if err != nil {
 			return nil, err
 		}
-		statements = append(statements, VarDecl{Name: name, Value: value, Exported: exported})
+		statements = append(statements, VarDecl{Name: name, Value: value, Kind: kind, Exported: exported})
 	}
 	return statements, nil
 }
@@ -502,7 +508,11 @@ func (l *typeScriptRuntimeLowerer) lowerBlock(node TypeScriptNode) ([]Statement,
 
 func (l *typeScriptRuntimeLowerer) lowerStatementBody(node TypeScriptNode) ([]Statement, error) {
 	if node.Kind == TypeScriptKindBlock {
-		return l.lowerBlock(node)
+		body, err := l.lowerBlock(node)
+		if err != nil {
+			return nil, err
+		}
+		return []Statement{BlockStmt{Body: body, Scope: true}}, nil
 	}
 	return l.lowerStatement(node)
 }
