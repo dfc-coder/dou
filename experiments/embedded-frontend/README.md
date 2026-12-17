@@ -1,34 +1,36 @@
-# Embedded Microsoft TypeScript frontend spike
+# Frontend TypeScript embebido (incremento Program API)
 
-This research branch does not change the runtime, the normal frontend, or the production Go toolchain. It tests linking the existing Microsoft compiler parser and AST encoder into the same Go process as Dou, rather than launching tsc.
+La rama de investigación prueba el compilador oficial enlazado al binario de Dou y sustituye el transporte del frontend **solo en la compilación experimental** `-tags=embedded_typescript`. El ejecutable de producción, su go.mod y main no cambian.
 
-## Reproduce
+## Reproducción
 
-Requirements: Go 1.26, Bash, Python 3, and access to the pinned Go module.
+Requiere Go 1.26, Bash, Python 3 y acceso al módulo Go fijado.
 
 ```sh
 bash experiments/embedded-frontend/run.sh
 ```
 
-The script resolves the pinned fork commit to a Go module pseudo-version and compiles a tagged test against the existing Dou AST decoder with CGO disabled. The temporary Go module uses a remote Go module replacement; there is no local compiler overlay. Production dependencies remain unchanged. The test binary runs with an empty environment and an unusable PATH.
+El script resuelve el commit inmutable del fork a su pseudoversión, prepara un módulo Go temporal y compila sin CGO los tests y la CLI. Ejecuta el test del parser original, el Program API, la línea base de compatibilidad y un smoke de la CLI sin PATH ni frontend ejecutable. El valor inválido de `DOU_TYPESCRIPT_COMPILER` solo evita que los guards históricos salteen los tests; no se utiliza en la CLI.
 
-The bridge is maintained in the fork at `tsc/doubridge`, not in Dou. It is not a new parser. It lives beside Microsoft's internal packages so Go's internal-package visibility is respected. The proof expects a valid SourceFile and function declaration, rejects malformed TypeScript and relative names, and depends on the existing AST decoder's protocol version check.
-
-## Upstream and ownership
+## Dependencia
 
 - Upstream: https://github.com/microsoft/TypeScript
-- Baseline revision: cf7b9361a33fa0c8e1afa3cf45fde29c9ab23ec0
-- Fork: https://github.com/dfc-coder/TypeScript/tree/dou-integration
-- Pinned fork commit: a10a51ce9ed5bfcedc5b5cf1bcfa1e9ed762a5db
-- Keep the upstream module path github.com/microsoft/TypeScript/tsc to avoid rewriting internal imports; the experimental build pins the fork revision with a Go module replacement.
-- Keep an unmodified mirror of upstream main and a separate integration branch carrying only the public bridge. Update via candidate pull requests and pin only reviewed, validated revisions.
-- Preserve upstream licensing and notices. When publishing modified upstream files, mark changes as required by the upstream license. This experiment does not redistribute a Microsoft source snapshot.
+- Revisión base: cf7b9361a33fa0c8e1afa3cf45fde29c9ab23ec0
+- Fork candidato: 141c86e9c45882a6a34fffd606e40758301844c1
+- Se conserva el path del módulo upstream. La versión del fork se fija con un reemplazo remoto y no se modifica el compilador original.
 
-## Before production integration
+## Alcance
 
-1. Completed: create the fork, move the bridge there, and pin the fork dependency for the proof.
-2. Expose the official program API (program creation, module resolution, syntactic diagnostics and AST retrieval). The parser-only bridge is a feasibility test, not a replacement for Program-level semantics.
-3. Design a module-root confined filesystem; preserve existing permission guarantees and prevent external code execution. Do not reuse unrestricted process filesystem access or leak process environment into guest programs.
-4. Run the existing compatibility baseline, differential and race tests with both frontends; add confinement and malformed-source regression checks.
-5. Measure startup latency, peak RSS, binary size, and pure-Go builds across supported platforms, then decide whether to replace the subprocess path.
-6. Add an upstream sync workflow opening candidate update PRs; AST protocol changes must fail checks until the adapter is reviewed. Never float to upstream HEAD at runtime.
+- Crear el Program con las opciones actuales: noLib, allowJs, módulo forzado.
+- Consultar nombres de SourceFiles, diagnósticos sintácticos oficiales y AST binario directo.
+- Confinar las lecturas a la raíz del módulo mediante os.Root; permitir librerías embebidas de Microsoft y rechazar escrituras; no ejecutar mappers externos.
+- Reutilizar el decodificador y lowering actuales, sin generar JavaScript.
+- La validación es sintáctica; los imports no resolubles siguen siendo responsabilidad del loader de Dou. El tag de investigación no será un selector de runtime en una distribución final.
+
+## Antes de adoptar en producción
+
+- Revisar el confinamiento con mounts, cambios concurrentes y archivos especiales; os.Root no es un sandbox del proceso.
+- La construcción síncrona del Program no tiene cancelación fuerte ni aislamiento ante un panic del compilador. El contexto se comprueba en los límites de llamadas.
+- Comparar salida y diagnósticos contra el frontend anterior; ejecutar race, vet, pruebas completas y multiplataforma.
+- Medir tamaño del binario, memoria y latencia de inicio antes de sustituir el subprocess.
+- Añadir sincronización de upstream con candidatos verificados y actualizaciones explícitas del pin.

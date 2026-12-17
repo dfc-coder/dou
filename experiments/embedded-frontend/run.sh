@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Keep the production toolchain and dependency graph unchanged during research.
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-revision=a10a51ce9ed5bfcedc5b5cf1bcfa1e9ed762a5db
+revision=141c86e9c45882a6a34fffd606e40758301844c1
 module=github.com/microsoft/TypeScript/tsc
 fork=github.com/dfc-coder/TypeScript/tsc
 work="$(mktemp -d)"
@@ -25,11 +25,27 @@ cp "$repo_root/go.mod" "$work/dou/"
 if [[ -f "$repo_root/go.sum" ]]; then
     cp "$repo_root/go.sum" "$work/dou/"
 fi
-cp -R "$repo_root/internal" "$work/dou/"
+cp -R "$repo_root/internal" "$repo_root/cmd" "$work/dou/"
 cd "$work/dou"
 go mod edit -go=1.26.0 -require="$module@$compiler_version" -replace="$module=$fork@$compiler_version"
-go test -mod=mod -tags=embedded_frontend_spike -c -o "$work/frontend.test" ./internal/frontend
-go version -m "$work/frontend.test"
+tags=embedded_frontend_spike,embedded_typescript
+go test -mod=mod -tags="$tags" -c -o "$work/frontend.test" ./internal/frontend
+go test -mod=mod -tags="$tags" -c -o "$work/compatibility.test" ./internal/compatibility
+go build -mod=mod -tags="$tags" -o "$work/dou-bin" ./cmd/dou
+go version -m "$work/dou-bin"
 
 # No compiler executable, environment configuration, or PATH lookups are needed.
-env -i PATH=/nonexistent "$work/frontend.test" -test.run '^TestEmbeddedFrontendSpike$' -test.v
+# The sentinel enables legacy test guards and cannot resolve to any executable.
+env -i PATH=/nonexistent DOU_TYPESCRIPT_COMPILER=/nonexistent "$work/frontend.test" -test.v
+env -i PATH=/nonexistent DOU_TYPESCRIPT_COMPILER=/nonexistent "$work/compatibility.test" -test.run '^TestTypeScriptCompatibilityBaseline
+ -test.v
+
+# Execute the actual Dou CLI with two TypeScript files and no frontend executable.
+mkdir "$work/smoke"
+printf 'export const value: number = 42;\n' > "$work/smoke/value.ts"
+printf 'import { value } from "./value.ts"; console.log(value);\n' > "$work/smoke/main.ts"
+output="$(env -i PATH=/nonexistent "$work/dou-bin" run "$work/smoke/main.ts")"
+test "$output" = 42
+printf 'Embedded CLI output: %s\n' "$output"
+printf 'Embedded CLI bytes: %s\n' "$(wc -c < "$work/dou-bin")"
+

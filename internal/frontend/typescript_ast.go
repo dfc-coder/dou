@@ -100,7 +100,7 @@ type TypeScriptSourceFile struct {
 func LoadTypeScriptSourceFile(entry string) (*TypeScriptSourceFile, error) {
 	return LoadTypeScriptSourceFileWithRoot(entry, filepath.Dir(entry))
 }
-func LoadTypeScriptSourceFileWithRoot(entry, root string) (*TypeScriptSourceFile, error) {
+func loadTypeScriptSourceFileSubprocess(entry, root string) (*TypeScriptSourceFile, error) {
 	rootPath, err := filepath.Abs(root)
 	if err != nil {
 		return nil, fmt.Errorf("typescript frontend: resolve module root %q: %w", root, err)

@@ -31,7 +31,7 @@ const (
 func ValidateTypeScriptProgram(entry string) error {
 	return ValidateTypeScriptProgramWithRoot(entry, filepath.Dir(entry))
 }
-func ValidateTypeScriptProgramWithRoot(entry, root string) error {
+func validateTypeScriptProgramSubprocess(entry, root string) error {
 	rootPath, err := filepath.Abs(root)
 	if err != nil {
 		return fmt.Errorf("typescript frontend: resolve module root %q: %w", root, err)
