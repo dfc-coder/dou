@@ -22,6 +22,7 @@ const (
 	NativeFunctionValue
 	NativeObjectValue
 	NativeArrayValue
+	NativeUint8ArrayValue
 	NativeErrorValue
 	NativePromiseValue
 	NativeBuiltinValue
@@ -33,8 +34,9 @@ type NativeValue struct {
 	String   string
 	Boolean  bool
 	Function *nativeFunction
-	Object   map[string]NativeValue
+	Object   *nativeObject
 	Array    *nativeArray
+	Bytes    *nativeBytes
 	Error    *nativeError
 	Promise  *nativePromise
 	Builtin  *nativeBuiltin
@@ -61,34 +63,56 @@ type nativeFunction struct {
 	code    []module.NativeInstruction
 	module  *module.NativeModule
 	closure *nativeEnv
+	layout  *nativeSlotLayout
 }
 
 type nativeEnv struct {
-	values map[string]NativeValue
-	parent *nativeEnv
+	slots     []NativeValue
+	slotNames map[string]int
+	dynamic   map[string]NativeValue
+	parent    *nativeEnv
 }
 
 func newNativeEnv(parent *nativeEnv) *nativeEnv {
-	return &nativeEnv{values: make(map[string]NativeValue), parent: parent}
+	return &nativeEnv{parent: parent}
 }
 
 func (e *nativeEnv) get(name string) (NativeValue, bool) {
 	for env := e; env != nil; env = env.parent {
-		value, ok := env.values[name]
-		if ok {
-			return value, true
+		if slot, ok := env.slotNames[name]; ok {
+			return env.slots[slot], true
+		}
+		if env.dynamic != nil {
+			if value, ok := env.dynamic[name]; ok {
+				return value, true
+			}
 		}
 	}
 	return NativeValue{}, false
 }
 
-func (e *nativeEnv) set(name string, value NativeValue) { e.values[name] = value }
+func (e *nativeEnv) set(name string, value NativeValue) {
+	if slot, ok := e.slotNames[name]; ok {
+		e.slots[slot] = value
+		return
+	}
+	if e.dynamic == nil {
+		e.dynamic = make(map[string]NativeValue)
+	}
+	e.dynamic[name] = value
+}
 
 func (e *nativeEnv) assign(name string, value NativeValue) bool {
 	for env := e; env != nil; env = env.parent {
-		if _, ok := env.values[name]; ok {
-			env.values[name] = value
+		if slot, ok := env.slotNames[name]; ok {
+			env.slots[slot] = value
 			return true
+		}
+		if env.dynamic != nil {
+			if _, ok := env.dynamic[name]; ok {
+				env.dynamic[name] = value
+				return true
+			}
 		}
 	}
 	return false
@@ -110,7 +134,12 @@ func RunNative(program module.NativeProgram, stdout io.Writer, programArgs ...st
 
 	for i := range program.Modules {
 		m := &program.Modules[i]
+		importLocals := make([]string, len(m.Imports))
+		for j := range m.Imports {
+			importLocals[j] = m.Imports[j].Local
+		}
 		env := newNativeEnv(nil)
+		env.applySlotLayout(newNativeSlotLayout(importLocals, m.Code))
 		for _, imp := range m.Imports {
 			if imp.Dependency < 0 || imp.Dependency >= i {
 				return fmt.Errorf("%s: native runtime: invalid import dependency %d", m.Path, imp.Dependency)
@@ -188,6 +217,14 @@ func (f *nativeFrame) resume() (NativeValue, error) {
 		case module.NativePushUndefined:
 			f.push(NativeValue{Kind: NativeUndefined})
 		case module.NativeLoadLocal:
+			if ins.Count > 0 {
+				value, ok := f.env.getSlot(ins.Count - 1)
+				if !ok {
+					return NativeValue{}, fmt.Errorf("%s: native runtime: invalid lexical slot %d", f.path, ins.Count-1)
+				}
+				f.push(value)
+				continue
+			}
 			value, ok := f.env.get(ins.Text)
 			if !ok {
 				value, ok = f.runtime.global(ins.Text)
@@ -201,11 +238,24 @@ func (f *nativeFrame) resume() (NativeValue, error) {
 			if err != nil {
 				return NativeValue{}, err
 			}
+			if ins.Count > 0 {
+				if !f.env.setSlot(ins.Count-1, value) {
+					return NativeValue{}, fmt.Errorf("%s: native runtime: invalid lexical slot %d", f.path, ins.Count-1)
+				}
+				continue
+			}
 			f.env.set(ins.Text, value)
 		case module.NativeAssignLocal:
 			value, err := f.pop()
 			if err != nil {
 				return NativeValue{}, err
+			}
+			if ins.Count > 0 {
+				if !f.env.setSlot(ins.Count-1, value) {
+					return NativeValue{}, fmt.Errorf("%s: native runtime: invalid lexical slot %d", f.path, ins.Count-1)
+				}
+				f.push(value)
+				continue
 			}
 			if !f.env.assign(ins.Text, value) {
 				return NativeValue{}, fmt.Errorf("%s: native runtime: %s is not defined", f.path, ins.Text)
@@ -223,18 +273,19 @@ func (f *nativeFrame) resume() (NativeValue, error) {
 			if ins.Count < 0 || ins.Count*2 > len(f.stack) {
 				return NativeValue{}, fmt.Errorf("%s: native runtime: invalid object property count", f.path)
 			}
-			object := make(map[string]NativeValue, ins.Count)
 			start := len(f.stack) - ins.Count*2
+			names := make([]string, ins.Count)
+			values := make([]NativeValue, ins.Count)
 			for i := 0; i < ins.Count; i++ {
 				key := f.stack[start+i*2]
-				value := f.stack[start+i*2+1]
 				if key.Kind != NativeString {
 					return NativeValue{}, fmt.Errorf("%s: native runtime: object key is not a string", f.path)
 				}
-				object[key.String] = value
+				names[i] = key.String
+				values[i] = f.stack[start+i*2+1]
 			}
 			f.stack = f.stack[:start]
-			f.push(NativeValue{Kind: NativeObjectValue, Object: object})
+			f.push(NativeValue{Kind: NativeObjectValue, Object: newNativeObjectOrdered(names, values)})
 		case module.NativeLoadProperty:
 			object, err := f.pop()
 			if err != nil {
@@ -305,26 +356,30 @@ func (f *nativeFrame) resume() (NativeValue, error) {
 			if ins.Index < 0 || ins.Index >= len(f.module.Functions) {
 				return NativeValue{}, fmt.Errorf("%s: native runtime: invalid function index %d", f.path, ins.Index)
 			}
-			fn := f.module.Functions[ins.Index]
+			fn := &f.module.Functions[ins.Index]
+			code := fn.Code
 			f.push(NativeValue{Kind: NativeFunctionValue, Function: &nativeFunction{
-				name: fn.Name, path: f.path, params: fn.Params, code: fn.Code, module: f.module, closure: f.env,
+				name: fn.Name, path: f.path, params: fn.Params, code: code, module: f.module, closure: f.env,
+				layout: newNativeSlotLayout(fn.Params, code),
 			}})
 		case module.NativeMakeClass:
 			if ins.Index < 0 || ins.Index >= len(f.module.Classes) {
 				return NativeValue{}, fmt.Errorf("%s: native runtime: invalid class index %d", f.path, ins.Index)
 			}
 			class := f.module.Classes[ins.Index]
-			object := make(map[string]NativeValue, len(class.StaticMethods))
+			entries := make(map[string]NativeValue, len(class.StaticMethods))
 			for _, method := range class.StaticMethods {
 				if method.Function < 0 || method.Function >= len(f.module.Functions) {
 					return NativeValue{}, fmt.Errorf("%s: native runtime: invalid method function index %d", f.path, method.Function)
 				}
-				fn := f.module.Functions[method.Function]
-				object[method.Name] = NativeValue{Kind: NativeFunctionValue, Function: &nativeFunction{
-					name: fn.Name, path: f.path, params: fn.Params, code: fn.Code, module: f.module, closure: f.env,
+				fn := &f.module.Functions[method.Function]
+				code := fn.Code
+				entries[method.Name] = NativeValue{Kind: NativeFunctionValue, Function: &nativeFunction{
+					name: fn.Name, path: f.path, params: fn.Params, code: code, module: f.module, closure: f.env,
+					layout: newNativeSlotLayout(fn.Params, code),
 				}}
 			}
-			f.push(NativeValue{Kind: NativeObjectValue, Object: object})
+			f.push(nativeObjectValue(entries))
 		case module.NativeCall:
 			callee, args, err := f.popCall(ins.Count)
 			if err != nil {
@@ -469,7 +524,13 @@ func (f *nativeFrame) resume() (NativeValue, error) {
 			if f.pendingException == nil {
 				return NativeValue{}, fmt.Errorf("%s: native runtime: catch has no pending exception", f.path)
 			}
-			f.env.set(ins.Text, *f.pendingException)
+			if ins.Count > 0 {
+				if !f.env.setSlot(ins.Count-1, *f.pendingException) {
+					return NativeValue{}, fmt.Errorf("%s: native runtime: invalid lexical slot %d", f.path, ins.Count-1)
+				}
+			} else {
+				f.env.set(ins.Text, *f.pendingException)
+			}
 			f.pendingException = nil
 		case module.NativeThrow:
 			value, err := f.pop()
@@ -489,6 +550,13 @@ func (f *nativeFrame) resume() (NativeValue, error) {
 		case module.NativeReturn:
 			return NativeValue{Kind: NativeUndefined}, nil
 		default:
+			handled, err := f.executePracticalInstruction(ins)
+			if err != nil {
+				return NativeValue{}, err
+			}
+			if handled {
+				continue
+			}
 			return NativeValue{}, fmt.Errorf("%s: native runtime: unknown opcode %d", f.path, ins.Op)
 		}
 	}
@@ -525,6 +593,7 @@ func (f *nativeFrame) call(callee NativeValue, args []NativeValue) (NativeValue,
 			return f.startAsyncFunction(fn, args)
 		}
 		env := newNativeEnv(fn.closure)
+		env.applySlotLayout(fn.layout)
 		for i, name := range fn.params {
 			value := NativeValue{Kind: NativeUndefined}
 			if i < len(args) {
@@ -544,6 +613,9 @@ func (f *nativeFrame) construct(callee NativeValue, args []NativeValue) (NativeV
 	if callee.Kind != NativeBuiltinValue || callee.Builtin == nil {
 		return NativeValue{}, nativeTypeError("value of type %s is not constructible", nativeTypeName(callee))
 	}
+	if value, handled, err := constructNativeWeb(callee, args); handled {
+		return value, err
+	}
 	name := callee.Builtin.name
 	message := ""
 	if len(args) > 0 && args[0].Kind != NativeUndefined {
@@ -557,10 +629,10 @@ func (f *nativeFrame) construct(callee NativeValue, args []NativeValue) (NativeV
 		if len(args) > 0 {
 			value = nativeString(args[0])
 		}
-		return NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+		return nativeObjectValue(map[string]NativeValue{
 			"__boxedType":  {Kind: NativeString, String: "String"},
 			"__boxedValue": {Kind: NativeString, String: value},
-		}}, nil
+		}), nil
 	case "Number":
 		value := float64(0)
 		if len(args) > 0 {
@@ -569,10 +641,12 @@ func (f *nativeFrame) construct(callee NativeValue, args []NativeValue) (NativeV
 			}
 			value = args[0].Number
 		}
-		return NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+		return nativeObjectValue(map[string]NativeValue{
 			"__boxedType":  {Kind: NativeString, String: "Number"},
 			"__boxedValue": {Kind: NativeNumber, Number: value},
-		}}, nil
+		}), nil
+	case "Uint8Array":
+		return constructNativeUint8Array(args)
 	default:
 		return NativeValue{}, nativeTypeError("%s is not constructible", name)
 	}
@@ -628,6 +702,12 @@ func (f *nativeFrame) callBuiltin(builtin *nativeBuiltin, args []NativeValue) (N
 }
 
 func (f *nativeFrame) loadProperty(value NativeValue, property string) (NativeValue, error) {
+	if result, handled, err := nativeWebProperty(value, property); handled {
+		return result, err
+	}
+	if result, handled, err := nativeBytesProperty(value, property); handled {
+		return result, err
+	}
 	if result, ok := nativePromiseProperty(value, property); ok {
 		return result, nil
 	}
@@ -636,7 +716,10 @@ func (f *nativeFrame) loadProperty(value NativeValue, property string) (NativeVa
 	}
 	switch value.Kind {
 	case NativeObjectValue:
-		result, ok := value.Object[property]
+		if value.Object == nil {
+			return NativeValue{Kind: NativeUndefined}, nil
+		}
+		result, ok := value.Object.get(property)
 		if !ok {
 			return NativeValue{Kind: NativeUndefined}, nil
 		}
@@ -686,11 +769,14 @@ func (f *nativeFrame) storeProperty(value NativeValue, property string, assigned
 	if value.Kind != NativeObjectValue || value.Object == nil {
 		return nativeTypeError("cannot write property %q on %s", property, nativeTypeName(value))
 	}
-	value.Object[property] = assigned
+	value.Object.set(property, assigned)
 	return nil
 }
 
 func (f *nativeFrame) loadIndex(value, index NativeValue) (NativeValue, error) {
+	if result, handled, err := nativeBytesLoadIndex(value, index); handled {
+		return result, err
+	}
 	switch value.Kind {
 	case NativeArrayValue:
 		i, err := nativeArrayIndex(index)
@@ -702,8 +788,11 @@ func (f *nativeFrame) loadIndex(value, index NativeValue) (NativeValue, error) {
 		}
 		return value.Array.elements[i], nil
 	case NativeObjectValue:
+		if value.Object == nil {
+			return NativeValue{Kind: NativeUndefined}, nil
+		}
 		key := nativePropertyKey(index)
-		result, ok := value.Object[key]
+		result, ok := value.Object.get(key)
 		if !ok {
 			return NativeValue{Kind: NativeUndefined}, nil
 		}
@@ -724,6 +813,9 @@ func (f *nativeFrame) loadIndex(value, index NativeValue) (NativeValue, error) {
 }
 
 func (f *nativeFrame) storeIndex(value, index, assigned NativeValue) error {
+	if handled, err := nativeBytesStoreIndex(value, index, assigned); handled {
+		return err
+	}
 	switch value.Kind {
 	case NativeArrayValue:
 		i, err := nativeArrayIndex(index)
@@ -739,7 +831,10 @@ func (f *nativeFrame) storeIndex(value, index, assigned NativeValue) error {
 		value.Array.elements[i] = assigned
 		return nil
 	case NativeObjectValue:
-		value.Object[nativePropertyKey(index)] = assigned
+		if value.Object == nil {
+			return nativeTypeError("cannot assign index on object")
+		}
+		value.Object.set(nativePropertyKey(index), assigned)
 		return nil
 	default:
 		return nativeTypeError("cannot assign index on %s", nativeTypeName(value))
@@ -766,12 +861,12 @@ func nativeGlobal(name string) (NativeValue, bool) {
 		return NativeValue{Kind: NativeUndefined}, true
 	case nativeAwaitBuiltinName:
 		return nativeBuiltinValue(nativeAwaitBuiltinName, NativeValue{}), true
-	case "Error", "TypeError", "RangeError", "String", "Number", "Array", "Promise":
+	case "Error", "TypeError", "RangeError", "String", "Number", "Array", "Promise", "Uint8Array":
 		return nativeBuiltinValue(name, NativeValue{}), true
 	case "console":
-		return NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+		return nativeObjectValue(map[string]NativeValue{
 			"log": nativeBuiltinValue("console.log", NativeValue{}),
-		}}, true
+		}), true
 	default:
 		return NativeValue{}, false
 	}
@@ -859,9 +954,11 @@ func nativeStrictEqual(left, right NativeValue) bool {
 	case NativeFunctionValue:
 		return left.Function == right.Function
 	case NativeObjectValue:
-		return fmt.Sprintf("%p", left.Object) == fmt.Sprintf("%p", right.Object)
+		return left.Object == right.Object
 	case NativeArrayValue:
 		return left.Array == right.Array
+	case NativeUint8ArrayValue:
+		return left.Bytes == right.Bytes
 	case NativeErrorValue:
 		return left.Error == right.Error
 	case NativePromiseValue:
@@ -881,14 +978,22 @@ func nativeInstanceOf(value, constructor NativeValue) (bool, error) {
 	switch name {
 	case "Error":
 		return value.Kind == NativeErrorValue, nil
-	case "TypeError", "RangeError":
+	case "TypeError", "RangeError", "SyntaxError":
 		return value.Kind == NativeErrorValue && value.Error != nil && value.Error.name == name, nil
 	case "String", "Number":
 		if value.Kind != NativeObjectValue || value.Object == nil {
 			return false, nil
 		}
-		boxed, ok := value.Object["__boxedType"]
+		boxed, ok := value.Object.get("__boxedType")
 		return ok && boxed.Kind == NativeString && boxed.String == name, nil
+	case "Uint8Array":
+		return value.Kind == NativeUint8ArrayValue && value.Bytes != nil, nil
+	case "TextEncoder", "TextDecoder":
+		if value.Kind != NativeObjectValue || value.Object == nil {
+			return false, nil
+		}
+		kind, ok := value.Object.get("__webType")
+		return ok && kind.Kind == NativeString && kind.String == name, nil
 	default:
 		return false, nativeTypeError("unsupported instanceof constructor %s", name)
 	}
@@ -940,6 +1045,8 @@ func nativeString(value NativeValue) string {
 			parts[i] = nativeString(item)
 		}
 		return strings.Join(parts, ",")
+	case NativeUint8ArrayValue:
+		return nativeBytesString(value)
 	case NativeErrorValue:
 		if value.Error == nil {
 			return "Error"
@@ -991,7 +1098,7 @@ func nativeTypeName(value NativeValue) string {
 		return "string"
 	case NativeFunctionValue, NativeBuiltinValue:
 		return "function"
-	case NativeArrayValue, NativeObjectValue, NativeErrorValue, NativePromiseValue:
+	case NativeArrayValue, NativeUint8ArrayValue, NativeObjectValue, NativeErrorValue, NativePromiseValue:
 		return "object"
 	default:
 		return "invalid"

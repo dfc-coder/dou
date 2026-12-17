@@ -34,6 +34,11 @@ const (
 	NativeSubtract
 	NativeMultiply
 	NativeDivide
+	NativeModulo
+	NativeLessThan
+	NativeLessThanOrEqual
+	NativeGreaterThan
+	NativeGreaterThanOrEqual
 	NativeStrictEqual
 	NativeStrictNotEqual
 	NativeInstanceOf
@@ -45,6 +50,9 @@ const (
 	NativeTryStart
 	NativeTryEnd
 	NativeJump
+	NativeJumpIfFalse
+	NativeJumpIfTrue
+	NativeDup
 	NativeBindCaught
 	NativeThrow
 	NativeReturnValue
@@ -353,11 +361,17 @@ func compileNativeModule(filename string, parsed frontend.NativeProgram, depende
 	}, nil
 }
 
+type nativeLoopContext struct {
+	breaks    []int
+	continues []int
+}
+
 type nativeCompiler struct {
 	filename  string
 	code      []NativeInstruction
 	functions []NativeFunction
 	classes   []NativeClass
+	loops     []nativeLoopContext
 }
 
 func (c *nativeCompiler) emit(i NativeInstruction) { c.code = append(c.code, i) }
@@ -388,6 +402,16 @@ func (c *nativeCompiler) statement(stmt frontend.Statement) error {
 		c.emit(NativeInstruction{Op: NativeMakeClass, Index: classIndex})
 		c.emit(NativeInstruction{Op: NativeStoreLocal, Text: s.Name})
 		return nil
+	case frontend.IfStmt:
+		return c.ifStatement(s)
+	case frontend.WhileStmt:
+		return c.whileStatement(s)
+	case frontend.ForStmt:
+		return c.forStatement(s)
+	case frontend.BreakStmt:
+		return c.loopJump(true)
+	case frontend.ContinueStmt:
+		return c.loopJump(false)
 	case frontend.ReturnStmt:
 		if err := c.expression(s.Value); err != nil {
 			return err
@@ -419,6 +443,127 @@ func (c *nativeCompiler) statement(stmt frontend.Statement) error {
 		return nil
 	default:
 		return fmt.Errorf("%s: unsupported native statement %T", c.filename, stmt)
+	}
+}
+
+func (c *nativeCompiler) ifStatement(stmt frontend.IfStmt) error {
+	if err := c.expression(stmt.Condition); err != nil {
+		return err
+	}
+	falseJump := len(c.code)
+	c.emit(NativeInstruction{Op: NativeJumpIfFalse})
+	for _, nested := range stmt.Then {
+		if err := c.statement(nested); err != nil {
+			return err
+		}
+	}
+	if len(stmt.Else) == 0 {
+		c.code[falseJump].Index = len(c.code)
+		return nil
+	}
+	endJump := len(c.code)
+	c.emit(NativeInstruction{Op: NativeJump})
+	c.code[falseJump].Index = len(c.code)
+	for _, nested := range stmt.Else {
+		if err := c.statement(nested); err != nil {
+			return err
+		}
+	}
+	c.code[endJump].Index = len(c.code)
+	return nil
+}
+
+func (c *nativeCompiler) whileStatement(stmt frontend.WhileStmt) error {
+	conditionStart := len(c.code)
+	if err := c.expression(stmt.Condition); err != nil {
+		return err
+	}
+	exitJump := len(c.code)
+	c.emit(NativeInstruction{Op: NativeJumpIfFalse})
+	loopIndex := len(c.loops)
+	c.loops = append(c.loops, nativeLoopContext{})
+	for _, nested := range stmt.Body {
+		if err := c.statement(nested); err != nil {
+			return err
+		}
+	}
+	c.patchLoopContinues(loopIndex, conditionStart)
+	c.emit(NativeInstruction{Op: NativeJump, Index: conditionStart})
+	end := len(c.code)
+	c.code[exitJump].Index = end
+	c.patchLoopBreaks(loopIndex, end)
+	c.loops = c.loops[:loopIndex]
+	return nil
+}
+
+func (c *nativeCompiler) forStatement(stmt frontend.ForStmt) error {
+	for _, init := range stmt.Init {
+		if err := c.statement(init); err != nil {
+			return err
+		}
+	}
+	conditionStart := len(c.code)
+	exitJump := -1
+	if stmt.Condition != nil {
+		if err := c.expression(stmt.Condition); err != nil {
+			return err
+		}
+		exitJump = len(c.code)
+		c.emit(NativeInstruction{Op: NativeJumpIfFalse})
+	}
+	loopIndex := len(c.loops)
+	c.loops = append(c.loops, nativeLoopContext{})
+	for _, nested := range stmt.Body {
+		if err := c.statement(nested); err != nil {
+			return err
+		}
+	}
+	postStart := len(c.code)
+	c.patchLoopContinues(loopIndex, postStart)
+	if stmt.Post != nil {
+		if err := c.expression(stmt.Post); err != nil {
+			return err
+		}
+		c.emit(NativeInstruction{Op: NativePop})
+	}
+	c.emit(NativeInstruction{Op: NativeJump, Index: conditionStart})
+	end := len(c.code)
+	if exitJump >= 0 {
+		c.code[exitJump].Index = end
+	}
+	c.patchLoopBreaks(loopIndex, end)
+	c.loops = c.loops[:loopIndex]
+	return nil
+}
+
+func (c *nativeCompiler) loopJump(isBreak bool) error {
+	if len(c.loops) == 0 {
+		kind := "continue"
+		if isBreak {
+			kind = "break"
+		}
+		return fmt.Errorf("%s: %s outside loop", c.filename, kind)
+	}
+	index := len(c.code)
+	c.emit(NativeInstruction{Op: NativeJump})
+	loop := &c.loops[len(c.loops)-1]
+	if isBreak {
+		loop.breaks = append(loop.breaks, index)
+	} else {
+		loop.continues = append(loop.continues, index)
+	}
+	return nil
+}
+
+func (c *nativeCompiler) patchLoopBreaks(loopIndex, target int) {
+	for _, index := range c.loops[loopIndex].breaks {
+		c.code[index].Index = target
+	}
+}
+
+func (c *nativeCompiler) patchLoopContinues(loopIndex, target int) {
+	for _, index := range c.loops[loopIndex].continues {
+		c.code[index].Index = target
 	}
 }
 
@@ -547,6 +692,9 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 			c.emit(NativeInstruction{Op: NativeAdd})
 		}
 	case frontend.BinaryExpr:
+		if e.Op == "&&" || e.Op == "||" {
+			return c.logical(e)
+		}
 		if err := c.expression(e.Left); err != nil {
 			return err
 		}
@@ -554,13 +702,16 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 			return err
 		}
 		op, ok := map[string]NativeOp{
-			"+": NativeAdd, "-": NativeSubtract, "*": NativeMultiply, "/": NativeDivide,
+			"+": NativeAdd, "-": NativeSubtract, "*": NativeMultiply, "/": NativeDivide, "%": NativeModulo,
+			"<": NativeLessThan, "<=": NativeLessThanOrEqual, ">": NativeGreaterThan, ">=": NativeGreaterThanOrEqual,
 			"===": NativeStrictEqual, "!==": NativeStrictNotEqual, "instanceof": NativeInstanceOf,
 		}[e.Op]
 		if !ok {
 			return fmt.Errorf("%s: unsupported native binary operator %q", c.filename, e.Op)
 		}
 		c.emit(NativeInstruction{Op: op})
+	case frontend.ConditionalExpr:
+		return c.conditional(e)
 	case frontend.UnaryExpr:
 		if err := c.expression(e.Value); err != nil {
 			return err
@@ -575,6 +726,8 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 		default:
 			return fmt.Errorf("%s: unsupported native unary operator %q", c.filename, e.Op)
 		}
+	case frontend.UpdateExpr:
+		return c.update(e)
 	case frontend.AssignmentExpr:
 		return c.assignment(e)
 	case frontend.MemberExpr:
@@ -618,6 +771,66 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 		c.emit(NativeInstruction{Op: NativeMakeFunction, Index: index})
 	default:
 		return fmt.Errorf("%s: unsupported native expression %T", c.filename, expr)
+	}
+	return nil
+}
+
+func (c *nativeCompiler) logical(expr frontend.BinaryExpr) error {
+	if err := c.expression(expr.Left); err != nil {
+		return err
+	}
+	c.emit(NativeInstruction{Op: NativeDup})
+	jump := len(c.code)
+	if expr.Op == "&&" {
+		c.emit(NativeInstruction{Op: NativeJumpIfFalse})
+	} else {
+		c.emit(NativeInstruction{Op: NativeJumpIfTrue})
+	}
+	c.emit(NativeInstruction{Op: NativePop})
+	if err := c.expression(expr.Right); err != nil {
+		return err
+	}
+	c.code[jump].Index = len(c.code)
+	return nil
+}
+
+func (c *nativeCompiler) conditional(expr frontend.ConditionalExpr) error {
+	if err := c.expression(expr.Condition); err != nil {
+		return err
+	}
+	falseJump := len(c.code)
+	c.emit(NativeInstruction{Op: NativeJumpIfFalse})
+	if err := c.expression(expr.Then); err != nil {
+		return err
+	}
+	endJump := len(c.code)
+	c.emit(NativeInstruction{Op: NativeJump})
+	c.code[falseJump].Index = len(c.code)
+	if err := c.expression(expr.Else); err != nil {
+		return err
+	}
+	c.code[endJump].Index = len(c.code)
+	return nil
+}
+
+func (c *nativeCompiler) update(expr frontend.UpdateExpr) error {
+	target, ok := expr.Target.(frontend.Identifier)
+	if !ok {
+		return fmt.Errorf("%s: unsupported native update target %T", c.filename, expr.Target)
+	}
+	c.emit(NativeInstruction{Op: NativeLoadLocal, Text: target.Name})
+	if !expr.Prefix {
+		c.emit(NativeInstruction{Op: NativeDup})
+	}
+	c.emit(NativeInstruction{Op: NativePushNumber, Number: 1})
+	if expr.Delta > 0 {
+		c.emit(NativeInstruction{Op: NativeAdd})
+	} else {
+		c.emit(NativeInstruction{Op: NativeSubtract})
+	}
+	c.emit(NativeInstruction{Op: NativeAssignLocal, Text: target.Name})
+	if !expr.Prefix {
+		c.emit(NativeInstruction{Op: NativePop})
 	}
 	return nil
 }

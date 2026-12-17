@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
@@ -9,7 +10,10 @@ import (
 	"unicode/utf8"
 )
 
-const nativeMaxSleepMilliseconds = int64(math.MaxInt64) / int64(time.Millisecond)
+const (
+	nativeMaxSleepMilliseconds  = int64(math.MaxInt64) / int64(time.Millisecond)
+	nativeHostTaskQueueCapacity = 1024
+)
 
 type nativeHostTask func() error
 
@@ -17,22 +21,31 @@ type nativeHostRunState struct {
 	mu      sync.Mutex
 	closed  bool
 	done    chan struct{}
+	ctx     context.Context
+	cancel  context.CancelFunc
 	workers sync.WaitGroup
 }
 
 func newNativeHostRunState() *nativeHostRunState {
-	return &nativeHostRunState{done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &nativeHostRunState{done: make(chan struct{}), ctx: ctx, cancel: cancel}
 }
 
 func (s *nativeHostRunState) post(host *nativeHostRuntime, task nativeHostTask) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	if s.closed {
+		s.mu.Unlock()
 		return false
 	}
-	host.post(task)
-	return true
+	done := s.done
+	s.mu.Unlock()
+
+	select {
+	case host.tasks <- task:
+		return true
+	case <-done:
+		return false
+	}
 }
 
 func (s *nativeHostRunState) close() {
@@ -43,22 +56,24 @@ func (s *nativeHostRunState) close() {
 		return
 	}
 	s.closed = true
+	s.cancel()
 	close(s.done)
 }
 
 type nativeHostRuntime struct {
-	mu      sync.Mutex
-	pending []nativeHostTask
-	wake    chan struct{}
-	refs    int
-	state   *nativeHostRunState
-	dou     NativeValue
+	tasks            chan nativeHostTask
+	refs             int
+	state            *nativeHostRunState
+	dou              NativeValue
+	nextHTTPServerID int
+	httpServers      map[int]*nativeHTTPServer
 }
 
 func newNativeHostRuntime(args []string) *nativeHostRuntime {
 	host := &nativeHostRuntime{
-		wake:  make(chan struct{}, 1),
-		state: newNativeHostRunState(),
+		tasks:       make(chan nativeHostTask, nativeHostTaskQueueCapacity),
+		state:       newNativeHostRunState(),
+		httpServers: make(map[int]*nativeHTTPServer),
 	}
 
 	argValues := make([]NativeValue, len(args))
@@ -66,46 +81,23 @@ func newNativeHostRuntime(args []string) *nativeHostRuntime {
 		argValues[i] = NativeValue{Kind: NativeString, String: arg}
 	}
 
-	env := NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+	env := nativeObjectValue(map[string]NativeValue{
 		"get": nativeBuiltinValue("dou.env.get", NativeValue{}),
-	}}
-	fs := NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+	})
+	fs := nativeObjectValue(map[string]NativeValue{
 		"readText":  nativeBuiltinValue("dou.fs.readText", NativeValue{}),
 		"writeText": nativeBuiltinValue("dou.fs.writeText", NativeValue{}),
-	}}
-	host.dou = NativeValue{Kind: NativeObjectValue, Object: map[string]NativeValue{
+		"readFile":  nativeBuiltinValue("dou.fs.readFile", NativeValue{}),
+		"writeFile": nativeBuiltinValue("dou.fs.writeFile", NativeValue{}),
+	})
+	host.dou = nativeObjectValue(map[string]NativeValue{
 		"args":  {Kind: NativeArrayValue, Array: &nativeArray{elements: argValues}},
 		"env":   env,
 		"sleep": nativeBuiltinValue("dou.sleep", NativeValue{}),
 		"fs":    fs,
-	}}
+		"http":  nativeHTTPHostValue(),
+	})
 	return host
-}
-
-func (h *nativeHostRuntime) post(task nativeHostTask) {
-	h.mu.Lock()
-	h.pending = append(h.pending, task)
-	h.mu.Unlock()
-
-	select {
-	case h.wake <- struct{}{}:
-	default:
-	}
-}
-
-func (h *nativeHostRuntime) takePending() []nativeHostTask {
-	h.mu.Lock()
-	tasks := h.pending
-	h.pending = nil
-	h.mu.Unlock()
-	return tasks
-}
-
-func (h *nativeHostRuntime) hasPending() bool {
-	h.mu.Lock()
-	has := len(h.pending) > 0
-	h.mu.Unlock()
-	return has
 }
 
 func (h *nativeHostRuntime) ref() {
@@ -140,6 +132,9 @@ func (r *nativeRuntime) global(name string) (NativeValue, bool) {
 			return NativeValue{Kind: NativeNumber, Number: math.Inf(1)}, true
 		}
 	}
+	if value, ok := nativeWebGlobal(name); ok {
+		return value, true
+	}
 	return nativeGlobal(name)
 }
 
@@ -152,28 +147,44 @@ func (r *nativeRuntime) runUntilIdle() error {
 	}
 
 	for {
-		for _, task := range r.host.takePending() {
-			if err := task(); err != nil {
-				return err
-			}
-			if err := r.drainMicrotasks(); err != nil {
-				return err
+		for {
+			select {
+			case task := <-r.host.tasks:
+				if err := task(); err != nil {
+					return err
+				}
+				if err := r.drainMicrotasks(); err != nil {
+					return err
+				}
+			default:
+				goto drained
 			}
 		}
 
-		if r.host.refs == 0 && !r.host.hasPending() {
+	drained:
+		if r.host.refs == 0 {
 			return nil
 		}
-		if r.host.hasPending() {
-			continue
+
+		task := <-r.host.tasks
+		if err := task(); err != nil {
+			return err
 		}
-		<-r.host.wake
+		if err := r.drainMicrotasks(); err != nil {
+			return err
+		}
 	}
 }
 
 func (f *nativeFrame) callHostBuiltin(builtin *nativeBuiltin, args []NativeValue) (NativeValue, bool, error) {
 	if builtin == nil {
 		return NativeValue{}, false, nil
+	}
+	if value, handled, err := callNativeWebBuiltin(builtin, args); handled {
+		return value, true, err
+	}
+	if value, handled, err := f.callHTTPHostBuiltin(builtin, args); handled {
+		return value, true, err
 	}
 
 	switch builtin.name {
@@ -188,6 +199,12 @@ func (f *nativeFrame) callHostBuiltin(builtin *nativeBuiltin, args []NativeValue
 		return value, true, err
 	case "dou.fs.writeText":
 		value, err := f.nativeWriteText(args)
+		return value, true, err
+	case "dou.fs.readFile":
+		value, err := f.nativeReadFile(args)
+		return value, true, err
+	case "dou.fs.writeFile":
+		value, err := f.nativeWriteFile(args)
 		return value, true, err
 	default:
 		return NativeValue{}, false, nil
@@ -325,6 +342,75 @@ func (f *nativeFrame) nativeWriteText(args []NativeValue) (NativeValue, error) {
 			return nil
 		})
 	}()
+	return nativePromiseValue(promise), nil
+}
+
+func (f *nativeFrame) nativeReadFile(args []NativeValue) (NativeValue, error) {
+	path, err := nativeHostStringArg(args, 0, "dou.fs.readFile", "path")
+	if err != nil {
+		return NativeValue{}, err
+	}
+	if f.runtime.host == nil {
+		return NativeValue{}, fmt.Errorf("%s: native runtime: dou.fs.readFile without host runtime", f.path)
+	}
+
+	host := f.runtime.host
+	state := host.state
+	promise := f.runtime.newPromise()
+	host.ref()
+	state.workers.Add(1)
+	go func() {
+		defer state.workers.Done()
+
+		data, readErr := os.ReadFile(path)
+		state.post(host, func() error {
+			defer host.unref()
+			if readErr != nil {
+				f.runtime.rejectPromise(promise, nativeErrorValue("Error", fmt.Sprintf("dou.fs.readFile %q: %v", path, readErr)))
+				return nil
+			}
+			f.runtime.resolvePromise(promise, nativeBytesValue(data))
+			return nil
+		})
+	}()
+	return nativePromiseValue(promise), nil
+}
+
+func (f *nativeFrame) nativeWriteFile(args []NativeValue) (NativeValue, error) {
+	path, err := nativeHostStringArg(args, 0, "dou.fs.writeFile", "path")
+	if err != nil {
+		return NativeValue{}, err
+	}
+	if len(args) < 2 {
+		return NativeValue{}, nativeTypeError("dou.fs.writeFile: data must be a Uint8Array")
+	}
+	data, err := nativeBytesSnapshot(args[1], "dou.fs.writeFile")
+	if err != nil {
+		return NativeValue{}, err
+	}
+	if f.runtime.host == nil {
+		return NativeValue{}, fmt.Errorf("%s: native runtime: dou.fs.writeFile without host runtime", f.path)
+	}
+
+	host := f.runtime.host
+	state := host.state
+	promise := f.runtime.newPromise()
+	host.ref()
+	state.workers.Add(1)
+	go func(data []byte) {
+		defer state.workers.Done()
+
+		writeErr := os.WriteFile(path, data, 0o666)
+		state.post(host, func() error {
+			defer host.unref()
+			if writeErr != nil {
+				f.runtime.rejectPromise(promise, nativeErrorValue("Error", fmt.Sprintf("dou.fs.writeFile %q: %v", path, writeErr)))
+				return nil
+			}
+			f.runtime.resolvePromise(promise, NativeValue{Kind: NativeUndefined})
+			return nil
+		})
+	}(data)
 	return nativePromiseValue(promise), nil
 }
 

@@ -10,6 +10,8 @@ TypeScript source
       ↓
 Microsoft native TypeScript frontend
       ↓
+official TypeScript AST
+      ↓
 Dou lowering
       ↓
 Dou executable program
@@ -27,11 +29,30 @@ TypeScript is the language contract. Dou does not define a deliberate TypeScript
 
 > Valid TypeScript that Dou cannot yet execute is an implementation gap, not an intentional language restriction.
 
-The Microsoft native TypeScript compiler is the syntax authority. Dou owns lowering and execution. During the current frontend transition, the official compiler API validates the complete program while the remaining bootstrap lowering parser is replaced incrementally by the official AST/program bridge.
+The Microsoft native TypeScript compiler is the sole syntax/AST authority. Dou owns lowering and execution. The hand-written bootstrap lexer/parser has been removed from the production frontend and CI guards against its return.
 
-The pinned Microsoft revision is defined in `internal/frontend/typescript_api.go`.
+The pinned Microsoft revision is defined in `internal/frontend/typescript_api.go`. No JavaScript emit is requested.
 
-No JavaScript emit is requested.
+## Frontend status
+
+```text
+TS1  Official AST bridge                 DONE
+TS2  Official AST lowering               DONE
+TS3  Delete bootstrap parser             DONE
+TS4  TypeScript compatibility baseline   DONE
+P0   Practical TypeScript Core           DONE
+M6   Binary Local I/O                    DONE
+M7   Outbound HTTP/HTTPS                 DONE
+M8   Inbound HTTP / long-lived runtime   DONE
+P1   Practical Web Core                  DONE
+B0   Runtime Benchmark Baseline          DONE
+B2   Compact runtime architecture        ACTIVE
+M9   Runtime hardening                   IMPLEMENTED
+```
+
+The executable compatibility baseline lives in `internal/compatibility/typescript_test.go`. It distinguishes supported behavior from explicit compatibility gaps. Those gaps remain part of the TypeScript target and form a continuous backlog while capability work proceeds.
+
+P0 and P1 do not define TypeScript subsets. They add small reusable runtime capabilities needed for ordinary programs while the complete TypeScript compatibility target remains unchanged.
 
 ## Current execution capabilities
 
@@ -40,14 +61,34 @@ The native runtime currently includes:
 ```text
 modules
 functions / closures
-classes used by the accepted runtime contract
+static class methods
 arrays / objects
+truthiness and relational comparisons
+if / else
+while
+classic for
+break / continue
+short-circuit && / ||
+conditional expressions (?:)
+%, ++ and -- for practical loop code
 a native Promise implementation
 async / await
 top-level await
 async module evaluation
+Uint8Array byte storage
+JSON.parse / JSON.stringify
+TextEncoder / TextDecoder (UTF-8)
+practical String routing methods
 dou.sleep
 dou.fs.readText / writeText
+dou.fs.readFile / writeFile
+dou.http.request
+dou.http.serve
+long-lived HTTP server liveness + graceful close
+bounded HTTP request/response bodies
+HTTP server/client deadlines
+bounded HTTP server admission / overload shedding
+shared outbound connection pooling
 dou.args
 dou.env.get
 ```
@@ -60,7 +101,131 @@ import { read } from "./reader.ts"
 console.log(await read("./input.txt"))
 ```
 
-A dependency that suspends during module evaluation completes before its importer is evaluated.
+Binary local I/O preserves arbitrary bytes without UTF-8 conversion:
+
+```ts
+const data = await dou.fs.readFile("./input.bin")
+console.log(data instanceof Uint8Array, data.length)
+await dou.fs.writeFile("./output.bin", data)
+```
+
+Outbound HTTP maps directly to Go `net/http` rather than emulating browser `fetch`:
+
+```ts
+const response = await dou.http.request("https://example.com/data", {
+  method: "POST",
+  headers: { "Content-Type": "application/octet-stream" },
+  body: new Uint8Array([0, 255, 128]),
+  timeoutMs: 10_000,
+  maxResponseBodyBytes: 4_194_304,
+})
+
+console.log(response.status, response.body.length)
+```
+
+A Dou program can own a long-lived HTTP server with finite production limits:
+
+```ts
+async function handle(request) {
+  return {
+    status: 200,
+    body: request.body,
+  }
+}
+
+const server = dou.http.serve("127.0.0.1:8080", handle, {
+  maxBodyBytes: 1_048_576,
+  maxHeaderBytes: 16_384,
+  readHeaderTimeoutMs: 5_000,
+  readTimeoutMs: 30_000,
+  writeTimeoutMs: 30_000,
+  idleTimeoutMs: 65_000,
+  requestTimeoutMs: 30_000,
+  shutdownTimeoutMs: 10_000,
+  maxConcurrentRequests: 1024,
+})
+```
+
+P1 makes that HTTP surface usable for ordinary JSON APIs:
+
+```ts
+const decoder = new TextDecoder()
+
+async function handle(request) {
+  if (request.method === "POST" && request.url === "/users") {
+    const input = JSON.parse(decoder.decode(request.body))
+
+    return {
+      status: 201,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: 1, name: input.name }),
+    }
+  }
+
+  return { status: 404, body: "not found" }
+}
+```
+
+P1 has an executable create/read/update/delete acceptance test using the real `dou.http.request` and `dou.http.serve` paths.
+
+## Runtime hardening
+
+M9 makes the existing M7/M8 HTTP boundary finite under ordinary production pressure rather than adding another framework layer.
+
+Default policy:
+
+```text
+inbound body             1 MiB
+inbound headers          16 KiB
+read-header timeout      5 s
+read timeout             30 s
+write timeout            30 s
+idle timeout             65 s
+handler timeout          30 s
+shutdown timeout         10 s
+admitted requests        1024
+outbound timeout         30 s
+outbound response body   4 MiB
+```
+
+Oversized inbound bodies return 413, exhausted admission returns 503, slow handlers return 504, outbound over-limit responses reject their Promise, and graceful close is deadline-bounded with forced close as the fallback.
+
+See [`docs/milestones/M9/BDD.md`](docs/milestones/M9/BDD.md) and [`docs/milestones/M9/SDD.md`](docs/milestones/M9/SDD.md).
+
+## Runtime benchmark baseline
+
+B0 adds a framework-free comparison harness for:
+
+```text
+Dou   dou.http.serve
+Node  node:http
+Deno  Deno.serve
+Bun   Bun.serve
+```
+
+The benchmark uses the same stdlib-only Go load generator for all runtimes and includes three workloads:
+
+```text
+hello   raw HTTP handler path
+json    body → JSON.parse → object work → JSON.stringify
+async   inbound HTTP → outbound HTTP → Promise continuation → response
+```
+
+It records throughput, p50/p95/p99/p99.9/max latency, startup time and Linux RSS/peak RSS when available. The harness is diagnostic; GitHub Actions performance numbers are not treated as publication-quality claims.
+
+Quick Dou-only run:
+
+```bash
+go run ./bench/cmd/runtimebench \
+  -runtimes dou \
+  -workloads hello,json,async \
+  -concurrency 1,16,64 \
+  -warmup 500ms \
+  -duration 2s \
+  -out bench/results/dou.json
+```
+
+See [`bench/README.md`](bench/README.md) for the cross-runtime methodology and recommended baseline command.
 
 ## Native TypeScript frontend
 
@@ -82,29 +247,38 @@ go build -o dou ./cmd/dou
 
 The environment variable is explicit so Dou never accidentally executes a JavaScript `tsc` shim found on `PATH`.
 
-## Why an external native frontend today?
-
-Microsoft's Go implementation owns the TypeScript grammar and checker, but its direct Go packages remain internal/unstable. The native compiler already exposes the same functionality through an API process.
-
-This gives Dou the correct responsibility split today:
+## Responsibility split
 
 ```text
 Microsoft
-  TypeScript grammar / diagnostics / program information
+  TypeScript grammar
+  official AST / Program information
+  diagnostics / type information
 
 Dou
-  lowering / module evaluation / values / async / host APIs / execution
+  lowering
+  executable representation
+  module evaluation
+  values
+  control flow
+  async
+  host APIs
+  execution
 ```
 
 When the upstream Go API becomes directly embeddable, `internal/frontend` can switch from IPC to in-process calls without changing the runtime architecture.
 
-## Current compatibility status
+## Current compatibility baseline
 
-The compatibility target is complete support for the TypeScript version Dou declares. The target and current implementation are intentionally distinguished.
+The official frontend parses the declared TypeScript language version. Dou's current runtime lowering still has explicit gaps, including representative cases such as default/namespace imports, destructuring, `switch`, optional chaining, nullish coalescing, spread/rest, instance-class semantics, runtime enums, export lists and dynamic import.
 
-The official frontend can already parse the full language. Dou's executable lowering still has known bootstrap-era gaps such as some import forms and runtime constructs. Those are tracked as lowering gaps and are not permanent language-policy restrictions.
+Those are measured implementation gaps, not permanent exclusions.
 
-Semantic type-check rejection is also separate from syntax compatibility. Dou currently asks the official frontend for syntactic diagnostics; annotations do not automatically become runtime assertions.
+M6's `Uint8Array` implementation is the minimum standard byte-container behavior required for binary local I/O; broader TypedArray/ArrayBuffer behavior remains part of the TypeScript/ECMAScript compatibility backlog.
+
+P1 implements the practical JSON, UTF-8 and String behavior required for ordinary APIs. Full standard-library edge semantics such as JSON reviver/replacer/spacing, exact observable property ordering, the complete String surface, RegExp split behavior, streaming TextDecoder and non-UTF-8 encodings remain compatibility work rather than intentional exclusions.
+
+Semantic type-check rejection is separate from syntax compatibility. Dou currently asks the official frontend for syntactic diagnostics; annotations do not automatically become runtime assertions.
 
 ## Host surface
 
@@ -114,12 +288,17 @@ dou
 ├── env
 │   └── get(name: string): string | undefined
 ├── sleep(milliseconds: number): Promise<void>
-└── fs
-    ├── readText(path: string): Promise<string>
-    └── writeText(path: string, text: string): Promise<void>
+├── fs
+│   ├── readText(path: string): Promise<string>
+│   ├── writeText(path: string, text: string): Promise<void>
+│   ├── readFile(path: string): Promise<Uint8Array>
+│   └── writeFile(path: string, data: Uint8Array): Promise<void>
+└── http
+    ├── request(url, options?): Promise<Response>
+    └── serve(address, handler, options?): Server
 ```
 
-The canonical declaration is `types/dou.d.ts`.
+The practical standard runtime surface also includes `JSON`, UTF-8 `TextEncoder`/`TextDecoder`, and the P1 String methods declared in `types/dou.d.ts`.
 
 ## Architecture invariants
 
@@ -131,10 +310,9 @@ Goja / V8 / QuickJS
 Node runtime dependency
 engine selector
 JavaScript fallback
+hand-written TypeScript parser in production
 CGO requirement
 ```
-
-The Microsoft native TypeScript frontend is not an execution backend. It only understands the language and returns compiler information to Dou.
 
 ## Process authority
 
@@ -148,14 +326,25 @@ OS user / container / service account
       TypeScript program
 ```
 
-Dou does not claim to safely execute untrusted TypeScript code. Use external isolation when reduced authority is required.
+That includes filesystem and network authority allowed to the process. Dou does not claim to safely execute untrusted TypeScript code. Use external isolation when reduced authority is required.
 
 ## Canonical documentation
 
 - [`docs/DESIGN-LAW.md`](docs/DESIGN-LAW.md) — how Dou is designed.
 - [`docs/THESIS.md`](docs/THESIS.md) — what Dou is and the TypeScript compatibility invariant.
-- [`docs/NATIVE-TYPESCRIPT-TRANSITION.md`](docs/NATIVE-TYPESCRIPT-TRANSITION.md) — JavaScript-runtime removal record.
-- [`docs/N6-NATIVE-RUNTIME-CUTOVER.md`](docs/N6-NATIVE-RUNTIME-CUTOVER.md) — N6 cutover record.
+- [`docs/TYPESCRIPT-FRONTEND.md`](docs/TYPESCRIPT-FRONTEND.md) — completed TS1-TS4 frontend stabilization track.
+- [`docs/PRACTICAL-TYPESCRIPT-CORE.md`](docs/PRACTICAL-TYPESCRIPT-CORE.md) — P0 control-flow increment and its boundaries.
+- [`docs/PRACTICAL-WEB-CORE.md`](docs/PRACTICAL-WEB-CORE.md) — P1 JSON, UTF-8, routing and CRUD acceptance.
+- [`docs/milestones/M6/BDD.md`](docs/milestones/M6/BDD.md) — M6 binary local I/O behavior.
+- [`docs/milestones/M6/SDD.md`](docs/milestones/M6/SDD.md) — M6 ownership and implementation design.
+- [`docs/milestones/M7/BDD.md`](docs/milestones/M7/BDD.md) — M7 outbound HTTP behavior.
+- [`docs/milestones/M7/SDD.md`](docs/milestones/M7/SDD.md) — M7 HTTP client ownership and lifecycle design.
+- [`docs/milestones/M8/BDD.md`](docs/milestones/M8/BDD.md) — M8 inbound HTTP behavior.
+- [`docs/milestones/M8/SDD.md`](docs/milestones/M8/SDD.md) — M8 server ownership and long-lived runtime design.
+- [`docs/milestones/M9/BDD.md`](docs/milestones/M9/BDD.md) — M9 bounded production behavior.
+- [`docs/milestones/M9/SDD.md`](docs/milestones/M9/SDD.md) — M9 limits, deadlines, admission and shutdown design.
+- [`docs/milestones/B0/BDD.md`](docs/milestones/B0/BDD.md) — B0 benchmark behavior and acceptance criteria.
+- [`docs/milestones/B0/SDD.md`](docs/milestones/B0/SDD.md) — B0 methodology and diagnostic design.
 
 ## Verify
 
@@ -163,22 +352,28 @@ With `DOU_TYPESCRIPT_COMPILER` configured:
 
 ```bash
 go test ./...
+go test ./internal/runtime -run 'TestNativeHTTP' -v
+go test ./internal/compatibility -run TestTypeScriptCompatibilityBaseline -v
 go test -race ./...
 CGO_ENABLED=0 go build -o dou ./cmd/dou
 ```
 
-CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, and runs module, async, top-level-await, filesystem and invocation-context smoke tests.
+CI installs the exact pinned Microsoft native TypeScript compiler, rejects JavaScript execution dependencies, guards against a hand-written frontend parser, runs the compatibility baseline and executes module, async, top-level-await, filesystem and HTTP regression tests. P1's full CRUD acceptance and M9 hardening tests run inside `go test ./...`; B0 adds a short Dou-only benchmark harness smoke without performance thresholds.
 
 ## Roadmap
 
 ```text
 N0-N6  native runtime correction              DONE
-TS     official frontend / compatibility      ACTIVE
-M6     binary data through local I/O
-M7     outbound HTTP/HTTPS
-M8     inbound HTTP and long-lived runtime
-M9     runtime hardening
-M10    Initial Public Runtime
+TS1-TS4 official frontend stabilization       DONE
+P0     Practical TypeScript Core              DONE
+M6     binary data through local I/O          DONE
+M7     outbound HTTP/HTTPS                    DONE
+M8     inbound HTTP and long-lived runtime    DONE
+P1     Practical Web Core                     DONE
+B0     Runtime Benchmark Baseline             DONE
+B2     compact runtime architecture           ACTIVE
+M9     runtime hardening                      IMPLEMENTED
+M10    Initial Public Runtime                 NEXT
 ```
 
 ## North star

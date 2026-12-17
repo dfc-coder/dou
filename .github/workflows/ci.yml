@@ -42,8 +42,20 @@ jobs:
             echo "forbidden JavaScript execution dependency imported by Go source"
             exit 1
           fi
+      - name: Official TypeScript frontend guard
+        run: |
+          if grep -R -nE --include='*.go' 'type (lexer|parser) struct|newLexer\(|newParser\(' internal/frontend; then
+            echo "hand-written TypeScript lexer/parser returned to internal/frontend"
+            exit 1
+          fi
+          if test -e internal/frontend/native_async.go; then
+            echo "bootstrap async parser helper returned"
+            exit 1
+          fi
       - name: Test
         run: go test ./...
+      - name: TypeScript compatibility baseline
+        run: go test ./internal/compatibility -run TestTypeScriptCompatibilityBaseline -v
       - name: Race detector
         run: go test -race ./...
       - name: Pure Go build
@@ -111,6 +123,60 @@ jobs:
             test "$output" = "hello file io"
             cmp input.txt output.txt
           )
+      - name: TypeScript binary file I/O smoke test
+        run: |
+          mkdir -p "$RUNNER_TEMP/dou-binary-smoke"
+          printf '\x00\xff\x80\x01' > "$RUNNER_TEMP/dou-binary-smoke/input.bin"
+          cat > "$RUNNER_TEMP/dou-binary-smoke/main.ts" <<'TS'
+          async function main() {
+            const data = await dou.fs.readFile("./input.bin")
+            console.log(data instanceof Uint8Array, data.length, data[0], data[1], data[2], data[3])
+            await dou.fs.writeFile("./output.bin", data)
+          }
+          main()
+          TS
+          (
+            cd "$RUNNER_TEMP/dou-binary-smoke"
+            output=$(PATH=/nonexistent "$GITHUB_WORKSPACE/dou" run main.ts)
+            test "$output" = "true 4 0 255 128 1"
+            cmp input.bin output.bin
+          )
+      - name: TypeScript HTTP client-server smoke test
+        run: |
+          mkdir -p "$RUNNER_TEMP/dou-http-smoke"
+          cat > "$RUNNER_TEMP/dou-http-smoke/main.ts" <<'TS'
+          async function handle(request) {
+            await dou.sleep(1)
+            return {
+              status: 201,
+              headers: { XDou: "m8" },
+              body: request.body,
+            }
+          }
+
+          async function main() {
+            const server = dou.http.serve("127.0.0.1:0", handle)
+            const response = await dou.http.request("http://" + server.address + "/echo", {
+              method: "POST",
+              body: new Uint8Array([0, 255, 128, 1]),
+            })
+            console.log(response.status, response.body[0], response.body[1], response.body[2], response.body[3])
+            await server.close()
+          }
+          main()
+          TS
+          output=$(PATH=/nonexistent ./dou run "$RUNNER_TEMP/dou-http-smoke/main.ts")
+          test "$output" = "201 0 255 128 1"
+      - name: B0 benchmark harness smoke test
+        run: |
+          go run ./bench/cmd/runtimebench \
+            -runtimes dou \
+            -workloads hello,json,async \
+            -concurrency 4 \
+            -warmup 100ms \
+            -duration 200ms \
+            -out "$RUNNER_TEMP/dou-b0.json"
+          test -s "$RUNNER_TEMP/dou-b0.json"
       - name: TypeScript invocation context smoke test
         env:
           DOU_M5_SMOKE: from-env
