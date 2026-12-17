@@ -27,10 +27,14 @@ El script resuelve el commit inmutable del fork a su pseudoversión, prepara un 
 - Reutilizar el decodificador y lowering actuales, sin generar JavaScript.
 - La validación es sintáctica; los imports no resolubles siguen siendo responsabilidad del loader de Dou. El tag de investigación no será un selector de runtime en una distribución final.
 
+## Validación experimental
+
+[Run 50175764188](https://github.com/dfc-coder/dou/actions/runs/50175764188), commit de código `c08deff`: PASS. El baseline ejecutó 22 fixtures. La CLI Linux amd64 sin CGO imprimió `42` desde dos módulos TypeScript con PATH inválido y sin DOU_TYPESCRIPT_COMPILER. El binario sin strip ocupó 33 393 745 bytes. También pasaron go test, go vet y go test -race con los tags experimentales en internal y cmd. No se midió el arranque ni RSS; no se verificaron Windows y macOS ni la ejecución no salteada de cada caso diferencial. El workflow habitual conserva un fallo previo del smoke de top-level await por falta de --allow-read.
+
 ## Antes de adoptar en producción
 
 - Revisar el confinamiento con mounts, cambios concurrentes y archivos especiales; os.Root no es un sandbox del proceso.
 - La construcción síncrona del Program no tiene cancelación fuerte ni aislamiento ante un panic del compilador. El contexto se comprueba en los límites de llamadas.
-- Comparar salida y diagnósticos contra el frontend anterior; ejecutar race, vet, pruebas completas y multiplataforma.
+- Comparar salida y diagnósticos contra el frontend anterior; ampliar la revisión diferencial y verificar multiplataforma. La suite experimental, race y vet ya pasaron en Linux.
 - Medir tamaño del binario, memoria y latencia de inicio antes de sustituir el subprocess.
 - Añadir sincronización de upstream con candidatos verificados y actualizaciones explícitas del pin.
