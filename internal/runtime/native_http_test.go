@@ -51,7 +51,7 @@ main()
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "201\nok\n1 2 255\n" {
@@ -71,7 +71,7 @@ throw new Error("boom")
 `)
 
 	started := time.Now()
-	err := RunNative(program, io.Discard)
+	err := runAllowAll(program, io.Discard)
 	if err == nil || err.Error() != "main.ts: Error: boom" {
 		t.Fatalf("RunNative() error = %v, want boom", err)
 	}
@@ -104,7 +104,7 @@ main()
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "201\n7 0 255\n" {
@@ -128,7 +128,7 @@ main()
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "500\n" {

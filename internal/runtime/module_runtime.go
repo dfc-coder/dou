@@ -9,15 +9,15 @@ import (
 )
 
 func runProgram(program module.NativeProgram, stdout, stderr io.Writer, programArgs ...string) error {
-	return runProgramWithLimits(program, stdout, stderr, Limits{}, programArgs...)
+	return runProgramWithLimits(program, stdout, stderr, Limits{}, nil, programArgs...)
 }
 
-func runProgramWithLimits(program module.NativeProgram, stdout, stderr io.Writer, limits Limits, programArgs ...string) (runErr error) {
+func runProgramWithLimits(program module.NativeProgram, stdout, stderr io.Writer, limits Limits, permissions *Permissions, programArgs ...string) (runErr error) {
 	if err := validateProgramArgs(programArgs); err != nil {
 		return err
 	}
 
-	r := newNativeRuntime(stdout, stderr, limits, program, programArgs)
+	r := newNativeRuntime(stdout, stderr, limits, permissions, program, programArgs)
 	defer func() {
 		r.host.finish(runErr != nil)
 	}()

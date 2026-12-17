@@ -30,7 +30,7 @@ main()
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "413\n" {
@@ -58,7 +58,7 @@ main()
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "Error\n" {
@@ -88,7 +88,7 @@ main()
 
 	started := time.Now()
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "Error\n" {
@@ -118,7 +118,7 @@ main()
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "504\n" {
@@ -147,7 +147,7 @@ main()
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "703\n" {

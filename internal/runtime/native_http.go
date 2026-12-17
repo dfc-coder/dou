@@ -9,6 +9,9 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
+	neturl "net/url"
+	"syscall"
 	"time"
 )
 
@@ -24,8 +27,6 @@ const (
 	nativeHTTPDefaultShutdownTimeout       = 10 * time.Second
 	nativeHTTPDefaultMaxConcurrentRequests = int64(1024)
 )
-
-var nativeHTTPClient = newNativeHTTPClient()
 
 type nativeHTTPServer struct {
 	id              int
@@ -74,12 +75,53 @@ type nativeHTTPServerConfig struct {
 	maxConcurrentRequests int
 }
 
-func newNativeHTTPClient() *http.Client {
+// newPolicyHTTPClient builds the outgoing HTTP client of a run. It ignores
+// proxy settings from the environment, validates the real address of every
+// connection (so DNS answers pointing at internal hosts are refused) and
+// re-checks the grant on every redirect hop.
+func newPolicyHTTPClient(policy *Permissions) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
 	transport.MaxIdleConns = 256
 	transport.MaxIdleConnsPerHost = 64
 	transport.IdleConnTimeout = 90 * time.Second
-	return &http.Client{Transport: transport}
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	dialer.ControlContext = func(ctx context.Context, _, address string, _ syscall.RawConn) error {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return err
+		}
+		ip, err := netip.ParseAddr(host)
+		if err != nil {
+			return fmt.Errorf("dou.http.request: unresolved address %q", host)
+		}
+		requestHost, _ := ctx.Value(dialTargetKey{}).(string)
+		return policy.CheckDial(requestHost, ip, port)
+	}
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		// Remember which host name the caller asked for: Control only sees the
+		// resolved IP, and the reserved-address exemption is per requested host.
+		host, _, _ := net.SplitHostPort(addr)
+		return dialer.DialContext(context.WithValue(ctx, dialTargetKey{}, host), network, addr)
+	}
+	return &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return policy.CheckNet("dou.http.request", req.URL.Hostname(), nativeURLPort(req.URL))
+	}}
+}
+
+type dialTargetKey struct{}
+
+func nativeURLPort(u *neturl.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
 }
 
 func nativeHTTPHostValue() NativeValue {
@@ -127,8 +169,16 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 	if f.runtime.host == nil {
 		return NativeValue{}, fmt.Errorf("%s: native runtime: dou.http.request without host runtime", f.path)
 	}
+	u, parseErr := neturl.Parse(url)
+	if parseErr != nil || u.Hostname() == "" {
+		return NativeValue{}, nativeHostError("dou.http.request: invalid URL")
+	}
+	if err := f.runtime.host.permissions.CheckNet("dou.http.request", u.Hostname(), nativeURLPort(u)); err != nil {
+		return NativeValue{}, err
+	}
 
 	host := f.runtime.host
+	client := host.policyHTTPClient()
 	if host.pendingOps >= nativeMaxPendingHostOps || host.outgoingRequests >= nativeMaxOutgoingRequests {
 		return NativeValue{}, nativeRangeError("Too many pending host operations")
 	}
@@ -159,7 +209,7 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 
 		var response *http.Response
 		if requestErr == nil {
-			response, requestErr = nativeHTTPClient.Do(req)
+			response, requestErr = client.Do(req)
 		}
 
 		var responseBody []byte
@@ -350,9 +400,20 @@ func (f *nativeFrame) nativeHTTPServe(args []NativeValue) (NativeValue, error) {
 	if len(host.httpServers) >= nativeMaxHTTPServers || host.pendingOps >= nativeMaxPendingHostOps {
 		return NativeValue{}, nativeRangeError("Too many host operations")
 	}
+	bindHost, bindPort, splitErr := net.SplitHostPort(address)
+	if splitErr != nil {
+		return NativeValue{}, nativeTypeError("dou.http.serve: address must be host:port")
+	}
+	if err := f.runtime.host.permissions.CheckBind("dou.http.serve", bindHost, bindPort); err != nil {
+		return NativeValue{}, err
+	}
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return NativeValue{}, nativeHostError(fmt.Sprintf("dou.http.serve %q: %v", address, err))
+	}
+	if err := f.runtime.host.permissions.CheckBound("dou.http.serve", bindHost, bindPort, listener.Addr()); err != nil {
+		_ = listener.Close()
+		return NativeValue{}, err
 	}
 
 	state := host.state
@@ -730,4 +791,13 @@ func writeNativeHTTPResponse(writer http.ResponseWriter, response nativeHTTPOutg
 		return
 	}
 	_, _ = writer.Write(response.body)
+}
+
+// policyHTTPClient returns the run's outgoing client, built on first use.
+// Only the VM goroutine calls it; the client itself is safe for concurrent use.
+func (h *nativeHostRuntime) policyHTTPClient() *http.Client {
+	if h.httpClient == nil {
+		h.httpClient = newPolicyHTTPClient(h.permissions)
+	}
+	return h.httpClient
 }

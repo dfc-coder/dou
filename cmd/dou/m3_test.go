@@ -25,7 +25,7 @@ main()
 `, input, output))
 
 	var stdout, stderr bytes.Buffer
-	status := run([]string{"run", mainFile}, &stdout, &stderr)
+	status := run([]string{"run", "--allow-read", "--allow-write", mainFile}, &stdout, &stderr)
 	if status != 0 {
 		t.Fatalf("status = %d, stderr = %q", status, stderr.String())
 	}
@@ -57,7 +57,7 @@ read().then(value => console.log(value))
 `)
 
 	var stdout, stderr bytes.Buffer
-	status := run([]string{"run", mainFile}, &stdout, &stderr)
+	status := run([]string{"run", "--allow-read", "--allow-write", mainFile}, &stdout, &stderr)
 	if status != 0 {
 		t.Fatalf("status = %d, stderr = %q", status, stderr.String())
 	}
@@ -86,7 +86,7 @@ func TestRunDouFSUsesProcessWorkingDirectory(t *testing.T) {
 	}()
 
 	var stdout, stderr bytes.Buffer
-	status := run([]string{"run", mainFile}, &stdout, &stderr)
+	status := run([]string{"run", "--allow-read", "--allow-write", mainFile}, &stdout, &stderr)
 	if status != 0 {
 		t.Fatalf("status = %d, stderr = %q", status, stderr.String())
 	}
@@ -166,7 +166,7 @@ Promise.all([dou.fs.readText(%q), dou.fs.readText(%q)])
 `, a, b))
 
 	var stdout, stderr bytes.Buffer
-	status := run([]string{"run", mainFile}, &stdout, &stderr)
+	status := run([]string{"run", "--allow-read", "--allow-write", mainFile}, &stdout, &stderr)
 	if status != 0 {
 		t.Fatalf("status = %d, stderr = %q", status, stderr.String())
 	}

@@ -339,7 +339,9 @@ func startServer(root, runtimeName, workloadName, douBin string, port int, upstr
 func serverCommand(root, runtimeName, workloadName, douBin string) (*exec.Cmd, error) {
 	switch runtimeName {
 	case "dou":
-		return exec.Command(douBin, "run", filepath.Join(root, "bench", "servers", "dou", workloadName+".ts")), nil
+		return exec.Command(douBin, "run",
+			"--allow-env=PORT,UPSTREAM_URL", "--allow-bind=127.0.0.1", "--allow-net=127.0.0.1",
+			filepath.Join(root, "bench", "servers", "dou", workloadName+".ts")), nil
 	case "node":
 		return exec.Command("node", filepath.Join(root, "bench", "servers", "node", workloadName+".mjs")), nil
 	case "deno":

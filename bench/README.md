@@ -30,7 +30,7 @@ GET /user
 The server implementations are intentionally framework-free:
 
 ```text
-Dou   dou.http.serve
+Dou   dou.http.serve   (run with --allow-env=PORT,UPSTREAM_URL --allow-bind=127.0.0.1 --allow-net=127.0.0.1)
 Node  node:http
 Deno  Deno.serve
 Bun   Bun.serve

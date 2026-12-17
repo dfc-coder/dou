@@ -168,7 +168,7 @@ jobs:
           }
           main()
           TS
-          output=$(PATH=/nonexistent ./dou run "$RUNNER_TEMP/dou-http-smoke/main.ts")
+          output=$(PATH=/nonexistent ./dou run --allow-bind=127.0.0.1 --allow-net=127.0.0.1 "$RUNNER_TEMP/dou-http-smoke/main.ts")
           test "$output" = "201 0 255 128 1"
       - name: B0 benchmark harness smoke test
         run: |
@@ -194,5 +194,5 @@ jobs:
           console.log(dou.args.join("|"))
           console.log(dou.env.get("DOU_M5_SMOKE"))
           TS
-          output=$(PATH=/nonexistent ./dou run "$RUNNER_TEMP/dou-m5-smoke/main.ts" alpha 42 --verbose)
+          output=$(PATH=/nonexistent ./dou run --allow-env=DOU_M5_SMOKE "$RUNNER_TEMP/dou-m5-smoke/main.ts" alpha 42 --verbose)
           test "$output" = $'alpha|42|--verbose\nfrom-env'

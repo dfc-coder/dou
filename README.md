@@ -54,6 +54,30 @@ The executable compatibility baseline lives in `internal/compatibility/typescrip
 
 P0 and P1 do not define TypeScript subsets. They add small reusable runtime capabilities needed for ordinary programs while the complete TypeScript compatibility target remains unchanged.
 
+## Permissions
+
+Dou now denies host authority by default; this is an incompatible change from the previous full-authority behavior. Pure computation, standard library use, console output, `dou.sleep`, `dou.args`, and local module imports remain available.
+
+| Capability | Default | Grant example |
+| --- | --- | --- |
+| Read files | denied | `dou run --allow-read=./data main.ts` |
+| Write files | denied | `dou run --allow-write=./out main.ts` |
+| Outbound HTTP | denied | `dou run --allow-net=api.example.com:443 main.ts` |
+| HTTP server bind | denied | `dou run --allow-bind=127.0.0.1:8080 main.ts` |
+| Environment names | denied | `dou run --allow-env=HOME main.ts` |
+| All host operations | denied | `dou run --allow-all main.ts` |
+
+Bare `--allow-read`, `--allow-write`, `--allow-net`, and `--allow-env` grant that capability without a path, host, or name restriction. Bare `--allow-bind` grants loopback only. Grants are independent. Flags must precede the entry file; later arguments belong to `dou.args`. Filesystem grants must name existing directories; file grants are unsupported. `--module-root=DIR` selects module import root; it defaults to the entry file's directory.
+
+A denied operation throws a catchable `PermissionDenied` error whose message names the flag that would allow it. Details that matter:
+
+- A bare `--allow-read`/`--allow-write` (and `--allow-all`) uses plain file access with no confinement; directory grants (`--allow-read=./data`) are confined with `os.Root`, so `..` and symlinks that leave the directory fail.
+- Network targets are checked against the grant before DNS resolution, and the real IP of every connection (including each redirect hop) is checked afterwards: loopback, private, link-local (cloud metadata), CGNAT and other reserved addresses are refused unless the grant names that IP or `localhost`. A bare `--allow-net` still refuses them; `--allow-all` does not check. Proxy variables from the environment are ignored.
+- Module imports must stay inside the module root, including through symlinks and `node_modules` (which is never searched above the root); an import that escapes fails before any program code runs. The root is independent of `--allow-read`.
+- The TypeScript compiler subprocess starts with an empty environment and the module root as its working directory.
+
+This is an in-process policy, not an OS sandbox. `os.Root` does not stop mounts or special files and does not protect against interpreter bugs. TypeScript compiler reads are not confined and have a TOCTOU window. DNS answers are validated at connect time. Grants do not support deny rules within an allowed directory.
+
 ## Runtime limits
 
 `dou run` accepts resource flags before the entry file (anything after the file belongs to the program): `--max-time=200ms`, `--max-heap=64MiB`, `--max-stack=100` (frames) and `--max-output=1KiB`. Exceeding time, heap or output stops the run with exit code 2 and a message naming the limit; it cannot be caught with `try/catch` or `.catch()` and does not run `finally` blocks. `--max-stack` changes the catchable JavaScript recursion limit (default 10,000 frames); stack overflow stays a `RangeError`.

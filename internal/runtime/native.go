@@ -167,7 +167,7 @@ func RunNativeWithLimits(program module.NativeProgram, stdout io.Writer, limits 
 		return err
 	}
 
-	r := newNativeRuntime(stdout, nil, limits, program, programArgs)
+	r := newNativeRuntime(stdout, nil, limits, nil, program, programArgs)
 	defer func() {
 		r.host.finish(runErr != nil)
 	}()
@@ -209,7 +209,7 @@ func RunNativeWithLimits(program module.NativeProgram, stdout io.Writer, limits 
 	return r.runUntilIdle()
 }
 
-func newNativeRuntime(stdout, stderr io.Writer, limits Limits, program module.NativeProgram, programArgs []string) nativeRuntime {
+func newNativeRuntime(stdout, stderr io.Writer, limits Limits, permissions *Permissions, program module.NativeProgram, programArgs []string) nativeRuntime {
 	if limits.MaxOutput > 0 {
 		stdout = &limitedWriter{writer: stdout, limit: limits.MaxOutput}
 	}
@@ -226,7 +226,7 @@ func newNativeRuntime(stdout, stderr io.Writer, limits Limits, program module.Na
 		heapSample:   []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}},
 		layouts:      make(map[*module.NativeFunction]*nativeSlotLayout),
 		exports:      make([]map[string]NativeValue, len(program.Modules)),
-		host:         newNativeHostRuntime(programArgs),
+		host:         newNativeHostRuntime(programArgs, permissions),
 	}
 	r.fuel = r.fuelPeriod()
 	return r

@@ -98,6 +98,13 @@ type TypeScriptSourceFile struct {
 // LoadTypeScriptSourceFile asks the pinned Microsoft native TypeScript compiler
 // for its official SourceFile AST. No JavaScript emit is requested.
 func LoadTypeScriptSourceFile(entry string) (*TypeScriptSourceFile, error) {
+	return LoadTypeScriptSourceFileWithRoot(entry, filepath.Dir(entry))
+}
+func LoadTypeScriptSourceFileWithRoot(entry, root string) (*TypeScriptSourceFile, error) {
+	rootPath, err := filepath.Abs(root)
+	if err != nil {
+		return nil, fmt.Errorf("typescript frontend: resolve module root %q: %w", root, err)
+	}
 	entryPath, err := filepath.Abs(entry)
 	if err != nil {
 		return nil, fmt.Errorf("typescript frontend: resolve entry %q: %w", entry, err)
@@ -111,7 +118,7 @@ func LoadTypeScriptSourceFile(entry string) (*TypeScriptSourceFile, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), typeScriptAPITimeout)
 	defer cancel()
 
-	client, err := startTypeScriptAPI(ctx, compiler, filepath.Dir(entryPath))
+	client, err := startTypeScriptAPI(ctx, compiler, rootPath)
 	if err != nil {
 		return nil, err
 	}

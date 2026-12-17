@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"os"
 	"sync"
 	"time"
@@ -62,6 +63,8 @@ func (s *nativeHostRunState) close() {
 }
 
 type nativeHostRuntime struct {
+	permissions      *Permissions
+	httpClient       *http.Client
 	tasks            chan nativeHostTask
 	refs             int
 	pendingOps       int
@@ -77,10 +80,19 @@ type nativeHostRuntime struct {
 	httpServers      map[int]*nativeHTTPServer
 }
 
-func newNativeHostRuntime(args []string) *nativeHostRuntime {
+func mustGetwd() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return string(os.PathSeparator)
+	}
+	return wd
+}
+
+func newNativeHostRuntime(args []string, permissions *Permissions) *nativeHostRuntime {
 	host := &nativeHostRuntime{
 		tasks:       make(chan nativeHostTask, nativeHostTaskQueueCapacity),
 		state:       newNativeHostRunState(),
+		permissions: permissions,
 		httpServers: make(map[int]*nativeHTTPServer),
 		timers:      make(map[int]*nativeTimer),
 	}
@@ -386,6 +398,9 @@ func (f *nativeFrame) nativeEnvGet(args []NativeValue) (NativeValue, error) {
 	if err != nil {
 		return NativeValue{}, err
 	}
+	if err := f.runtime.host.permissions.CheckEnv("dou.env.get", name); err != nil {
+		return NativeValue{}, err
+	}
 	value, ok := os.LookupEnv(name)
 	if !ok {
 		return NativeValue{Kind: NativeUndefined}, nil
@@ -406,6 +421,10 @@ func (f *nativeFrame) nativeReadText(args []NativeValue) (NativeValue, error) {
 	}
 
 	host := f.runtime.host
+	target, err := host.permissions.CheckRead("dou.fs.readText", path)
+	if err != nil {
+		return NativeValue{}, err
+	}
 	if err := host.beginOp(); err != nil {
 		return NativeValue{}, err
 	}
@@ -416,7 +435,7 @@ func (f *nativeFrame) nativeReadText(args []NativeValue) (NativeValue, error) {
 	go func() {
 		defer state.workers.Done()
 
-		data, readErr := readFileCapped(path, readLimit)
+		data, readErr := readTargetCapped(target, readLimit)
 		if readErr == nil && !utf8.Valid(data) {
 			readErr = fmt.Errorf("file is not valid UTF-8")
 		}
@@ -448,6 +467,10 @@ func (f *nativeFrame) nativeWriteText(args []NativeValue) (NativeValue, error) {
 	}
 
 	host := f.runtime.host
+	target, err := host.permissions.CheckWrite("dou.fs.writeText", path)
+	if err != nil {
+		return NativeValue{}, err
+	}
 	if err := host.beginOp(); err != nil {
 		return NativeValue{}, err
 	}
@@ -457,7 +480,7 @@ func (f *nativeFrame) nativeWriteText(args []NativeValue) (NativeValue, error) {
 	go func() {
 		defer state.workers.Done()
 
-		writeErr := os.WriteFile(path, []byte(text), 0o666)
+		writeErr := writeTarget(target, []byte(text))
 		state.post(host, func() error {
 			defer host.endOp()
 			if writeErr != nil {
@@ -481,6 +504,10 @@ func (f *nativeFrame) nativeReadFile(args []NativeValue) (NativeValue, error) {
 	}
 
 	host := f.runtime.host
+	target, err := host.permissions.CheckRead("dou.fs.readFile", path)
+	if err != nil {
+		return NativeValue{}, err
+	}
 	if err := host.beginOp(); err != nil {
 		return NativeValue{}, err
 	}
@@ -491,7 +518,7 @@ func (f *nativeFrame) nativeReadFile(args []NativeValue) (NativeValue, error) {
 	go func() {
 		defer state.workers.Done()
 
-		data, readErr := readFileCapped(path, readLimit)
+		data, readErr := readTargetCapped(target, readLimit)
 		state.post(host, func() error {
 			defer host.endOp()
 			if readErr != nil {
@@ -522,6 +549,10 @@ func (f *nativeFrame) nativeWriteFile(args []NativeValue) (NativeValue, error) {
 	}
 
 	host := f.runtime.host
+	target, err := host.permissions.CheckWrite("dou.fs.writeFile", path)
+	if err != nil {
+		return NativeValue{}, err
+	}
 	if err := host.beginOp(); err != nil {
 		return NativeValue{}, err
 	}
@@ -531,7 +562,7 @@ func (f *nativeFrame) nativeWriteFile(args []NativeValue) (NativeValue, error) {
 	go func(data []byte) {
 		defer state.workers.Done()
 
-		writeErr := os.WriteFile(path, data, 0o666)
+		writeErr := writeTarget(target, data)
 		state.post(host, func() error {
 			defer host.endOp()
 			if writeErr != nil {
@@ -561,10 +592,10 @@ func (h *nativeHostRuntime) endOp() {
 	h.unref()
 }
 
-// readFileCapped reads a whole file but refuses to hold more than limit bytes,
+// readTargetCapped reads a whole file but refuses to hold more than limit bytes,
 // so /dev/zero or a huge file cannot exhaust memory.
-func readFileCapped(path string, limit int) ([]byte, error) {
-	file, err := os.Open(path)
+func readTargetCapped(target fsTarget, limit int) ([]byte, error) {
+	file, err := target.open()
 	if err != nil {
 		return nil, err
 	}
@@ -577,6 +608,19 @@ func readFileCapped(path string, limit int) ([]byte, error) {
 		return nil, fmt.Errorf("file exceeds the %d byte read limit", limit)
 	}
 	return data, nil
+}
+
+func writeTarget(target fsTarget, data []byte) error {
+	file, err := target.create()
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.Write(data)
+	closeErr := file.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
 }
 
 func nativeHostStringArg(args []NativeValue, index int, api, subject string) (string, error) {

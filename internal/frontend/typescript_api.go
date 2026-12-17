@@ -29,6 +29,13 @@ const (
 // the complete program and returns its syntactic diagnostics. Dou never requests
 // JavaScript emit from this API.
 func ValidateTypeScriptProgram(entry string) error {
+	return ValidateTypeScriptProgramWithRoot(entry, filepath.Dir(entry))
+}
+func ValidateTypeScriptProgramWithRoot(entry, root string) error {
+	rootPath, err := filepath.Abs(root)
+	if err != nil {
+		return fmt.Errorf("typescript frontend: resolve module root %q: %w", root, err)
+	}
 	entryPath, err := filepath.Abs(entry)
 	if err != nil {
 		return fmt.Errorf("typescript frontend: resolve entry %q: %w", entry, err)
@@ -42,7 +49,7 @@ func ValidateTypeScriptProgram(entry string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), typeScriptAPITimeout)
 	defer cancel()
 
-	client, err := startTypeScriptAPI(ctx, compiler, filepath.Dir(entryPath))
+	client, err := startTypeScriptAPI(ctx, compiler, rootPath)
 	if err != nil {
 		return err
 	}
@@ -230,6 +237,9 @@ type typeScriptAPIClient struct {
 
 func startTypeScriptAPI(ctx context.Context, compiler, cwd string) (*typeScriptAPIClient, error) {
 	cmd := exec.CommandContext(ctx, compiler, "--api", "--async", "--cwd", cwd)
+	// TypeScript's internal filesystem reads are not confined by Dou; OS-level isolation is out of scope.
+	cmd.Env = []string{}
+	cmd.Dir = cwd
 	client := &typeScriptAPIClient{cmd: cmd, nextID: 1}
 	cmd.Stderr = &client.stderr
 

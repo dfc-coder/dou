@@ -17,7 +17,7 @@ console.log(dou.env.get("DOU_M5_E2E"))
 `)
 
 	var stdout, stderr bytes.Buffer
-	status := run([]string{"run", filename, "alpha", "42", "--verbose"}, &stdout, &stderr)
+	status := run([]string{"run", "--allow-env=DOU_M5_E2E", filename, "alpha", "42", "--verbose"}, &stdout, &stderr)
 
 	if status != 0 {
 		t.Fatalf("status = %d, stderr = %q", status, stderr.String())
@@ -38,7 +38,7 @@ func TestRunEnvironmentUsesProcessAuthority(t *testing.T) {
 	writeFile(t, filename, `console.log(dou.env.get("AWS_SECRET_KEY"))`)
 
 	var stdout, stderr bytes.Buffer
-	status := run([]string{"run", filename}, &stdout, &stderr)
+	status := run([]string{"run", "--allow-env=AWS_SECRET_KEY", filename}, &stdout, &stderr)
 
 	if status != 0 {
 		t.Fatalf("status = %d, stderr = %q", status, stderr.String())

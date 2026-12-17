@@ -22,7 +22,7 @@ console.log(dou.env.get("DOU_NATIVE_HOST_MISSING") === undefined)
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout, "alpha", "42", "--verbose"); err != nil {
+	if err := runAllowAll(program, &stdout, "alpha", "42", "--verbose"); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "alpha|42|--verbose\nfrom-env\ntrue\n" {
@@ -159,7 +159,7 @@ main()
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "hello π\n" {
@@ -191,7 +191,7 @@ main()
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "true 4 4 0 255\ntrue 4 0 1 127 255\n44\n" {
@@ -221,7 +221,7 @@ main()
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "1 9\n" {
@@ -243,7 +243,7 @@ main()
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "3 255 0 128\n" {
@@ -285,7 +285,7 @@ main()
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	if got := stdout.String(); got != "Error\n" {
@@ -333,4 +333,10 @@ func compileNativeHostTest(t *testing.T, source string) module.NativeProgram {
 		t.Fatalf("CompileNative() error = %v", err)
 	}
 	return program
+}
+
+// runAllowAll runs a program with every host capability granted, for tests
+// that exercise dou.fs, dou.http or dou.env themselves rather than the policy.
+func runAllowAll(program module.NativeProgram, stdout io.Writer, args ...string) error {
+	return RunWithPermissions(program, stdout, nil, Limits{}, AllowAll(), args...)
 }

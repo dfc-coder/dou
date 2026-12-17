@@ -165,7 +165,7 @@ main()
 `)
 
 	var stdout bytes.Buffer
-	if err := RunNative(program, &stdout); err != nil {
+	if err := runAllowAll(program, &stdout); err != nil {
 		t.Fatalf("RunNative() error = %v", err)
 	}
 	const want = "create 201 1 Ada\nupdate 200 1 Grace\nget 200 1 Grace\ndelete 204\nlist 200 0\n"

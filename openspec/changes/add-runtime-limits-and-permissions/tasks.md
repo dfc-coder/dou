@@ -16,7 +16,7 @@ Cuatro incrementos independientes y una revisión final. Cada incremento: prueba
 
 ## 4. Permisos de host (`host-permissions`)
 
-- [ ] 4.1 Política compilada, flags `--deny-all`/`--allow-*` antes del archivo, `dou` construido por concesión, `fs` con `os.Root`, env, dialer con validación de IP, bind, módulos confinados y entorno limpio de `tsc`; escenarios del spec en verde; README con la garantía honesta y los límites.
+- [x] 4.1 `runtime.Permissions` (valor cero = deniega todo, `AllowAll()`), punto único de comprobación, flags `--allow-*`/`--allow-all`/`--module-root` antes del archivo, `dou.fs` con `os.Root` por concesión, `dou.env` con lista, `dou.http.request` con política + validación de IP + sin proxy + redirecciones reevaluadas, `dou.http.serve` con `--allow-bind`, carga de módulos confinada con `os.Root` (`module.BuildWithRoot`), entorno limpio y cwd de la raíz para el compilador; pruebas existentes y scripts de `bench/` actualizados con las concesiones necesarias; escenarios del spec en verde (pruebas temporales, luego borradas); README con la garantía honesta, el cambio incompatible y los límites.
 
 ## 5. Revisión final
 

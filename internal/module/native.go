@@ -140,15 +140,29 @@ func CompileNative(filename string, source []byte) (NativeProgram, error) {
 func BuildNative(entry string) (NativeProgram, error) {
 	entryPath, err := filepath.Abs(entry)
 	if err != nil {
-		return NativeProgram{}, fmt.Errorf("native module: resolve entry %q: %w", entry, err)
+		return NativeProgram{}, err
 	}
+	rootPath, err := filepath.EvalSymlinks(filepath.Dir(entryPath))
+	if err != nil {
+		return NativeProgram{}, err
+	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return NativeProgram{}, err
+	}
+	defer root.Close()
+	return buildNativeWithFS(entryPath, &moduleFS{root: root, path: rootPath})
+}
+
+func buildNativeWithFS(entryPath string, fs *moduleFS) (NativeProgram, error) {
 	if filepath.Ext(entryPath) != ".ts" {
-		return NativeProgram{}, fmt.Errorf("native module: entry must be a .ts file: %s", entry)
+		return NativeProgram{}, fmt.Errorf("native module: entry must be a .ts file: %s", entryPath)
 	}
 
 	b := &nativeBuilder{
 		states: make(map[string]visitState),
 		nodes:  make(map[string]*nativeSourceModule),
+		fs:     fs,
 	}
 	if err := b.visit(entryPath); err != nil {
 		return NativeProgram{}, err
@@ -207,6 +221,7 @@ type nativeSourceModule struct {
 }
 
 type nativeBuilder struct {
+	fs     *moduleFS
 	states map[string]visitState
 	nodes  map[string]*nativeSourceModule
 	order  []string
@@ -224,7 +239,7 @@ func (b *nativeBuilder) visit(path string) error {
 	b.states[path] = visiting
 	b.stack = append(b.stack, path)
 
-	node, err := analyzeNative(path)
+	node, err := analyzeNativeIn(b.fs, path)
 	if err != nil {
 		return err
 	}
@@ -256,8 +271,15 @@ func (b *nativeBuilder) cycleError(path string) error {
 	return fmt.Errorf("native module cycle: %s", strings.Join(cycle, " -> "))
 }
 
-func analyzeNative(path string) (*nativeSourceModule, error) {
-	source, err := os.ReadFile(path)
+func analyzeNative(path string) (*nativeSourceModule, error) { return analyzeNativeIn(nil, path) }
+func analyzeNativeIn(fs *moduleFS, path string) (*nativeSourceModule, error) {
+	var source []byte
+	var err error
+	if fs != nil {
+		source, err = fs.read(path)
+	} else {
+		source, err = os.ReadFile(path)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("native module: read %s: %w", path, err)
 	}
@@ -277,7 +299,7 @@ func analyzeNative(path string) (*nativeSourceModule, error) {
 	for _, stmt := range program.Statements {
 		switch s := stmt.(type) {
 		case frontend.ImportDecl:
-			dependency, err := resolve(path, s.Path)
+			dependency, err := resolveIn(fs, path, s.Path)
 			if err != nil {
 				return nil, err
 			}

@@ -2,7 +2,9 @@ package module
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,30 +25,111 @@ const (
 // the AST consumed by Dou lowering. No JavaScript emit or JavaScript parser
 // participates in the production build path.
 func Build(entry string) (NativeProgram, error) {
-	if err := frontend.ValidateTypeScriptProgram(entry); err != nil {
+	entryAbs, err := filepath.Abs(entry)
+	if err != nil {
 		return NativeProgram{}, err
 	}
-	program, err := BuildCompleteTypeScript(entry)
+	return BuildWithRoot(entry, filepath.Dir(entryAbs))
+}
+
+func BuildWithRoot(entry, root string) (NativeProgram, error) {
+	entryAbs, err := filepath.Abs(entry)
+	if err != nil {
+		return NativeProgram{}, fmt.Errorf("module root: resolve entry: %w", err)
+	}
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return NativeProgram{}, fmt.Errorf("module root: resolve root: %w", err)
+	}
+	rootReal, err := filepath.EvalSymlinks(rootAbs)
+	if err != nil {
+		return NativeProgram{}, fmt.Errorf("module root: resolve root %q: %w", root, err)
+	}
+	info, err := os.Stat(rootReal)
+	if err != nil || !info.IsDir() {
+		return NativeProgram{}, fmt.Errorf("module root: %q is not a directory", root)
+	}
+	entryReal, err := filepath.EvalSymlinks(entryAbs)
+	if err != nil {
+		return NativeProgram{}, fmt.Errorf("module root: resolve entry %q: %w", entry, err)
+	}
+	rel, err := filepath.Rel(rootReal, entryReal)
+	if err != nil || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return NativeProgram{}, fmt.Errorf("module root: entry %q is outside root %q", entry, root)
+	}
+	fsroot, err := os.OpenRoot(rootReal)
+	if err != nil {
+		return NativeProgram{}, fmt.Errorf("module root: open %q: %w", rootReal, err)
+	}
+	defer fsroot.Close()
+	if err := frontend.ValidateTypeScriptProgramWithRoot(entryReal, rootReal); err != nil {
+		return NativeProgram{}, err
+	}
+	program, err := buildCompleteTypeScript(entryReal, &moduleFS{root: fsroot, path: rootReal})
 	if err != nil {
 		return NativeProgram{}, fmt.Errorf("dou TypeScript lowering: %w", err)
 	}
 	return program, nil
 }
 
-func resolve(importer, specifier string) (string, error) {
+type moduleFS struct {
+	root *os.Root
+	path string
+}
+
+func (f *moduleFS) relative(path string) (string, error) {
+	a, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	r, err := filepath.Rel(f.path, a)
+	if err != nil || r == ".." || filepath.IsAbs(r) || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("module root: path %q escapes root", path)
+	}
+	return r, nil
+}
+func (f *moduleFS) read(path string) ([]byte, error) {
+	r, e := f.relative(path)
+	if e != nil {
+		return nil, e
+	}
+	file, e := f.root.Open(r)
+	if e != nil {
+		return nil, fmt.Errorf("module root: read %q: %w", path, e)
+	}
+	defer file.Close()
+	return io.ReadAll(file)
+}
+func (f *moduleFS) stat(path string) (os.FileInfo, error) {
+	r, e := f.relative(path)
+	if e != nil {
+		return nil, e
+	}
+	return f.root.Stat(r)
+}
+
+func resolve(importer, specifier string) (string, error) { return resolveIn(nil, importer, specifier) }
+func resolveIn(fs *moduleFS, importer, specifier string) (string, error) {
 	if filepath.IsAbs(filepath.FromSlash(specifier)) || strings.Contains(specifier, "\\") || strings.Contains(specifier, ":") {
+		if fs != nil {
+			return "", fmt.Errorf("module root: absolute or unsupported module specifier %q is not allowed; use relative paths", specifier)
+		}
 		return "", fmt.Errorf("module: %s: unsupported module specifier %q; use relative paths or installed ESM packages", importer, specifier)
 	}
 	if strings.HasPrefix(specifier, "./") || strings.HasPrefix(specifier, "../") {
 		candidate := filepath.Join(filepath.Dir(importer), filepath.FromSlash(specifier))
-		if path, ok := resolveSource(candidate); ok {
+		if path, ok := resolveSourceIn(fs, candidate); ok {
 			return path, nil
+		}
+		if fs != nil {
+			return "", fmt.Errorf("module root: %s: cannot resolve %q within module root", importer, specifier)
 		}
 		return "", fmt.Errorf("module: %s: cannot resolve %q (no executable TypeScript or ES module source)", importer, specifier)
 	}
-	return resolvePackage(importer, specifier)
+	return resolvePackageIn(fs, importer, specifier)
 }
-func sourceFile(path string) bool {
+func sourceFile(path string) bool { return sourceFileIn(nil, path) }
+func sourceFileIn(fs *moduleFS, path string) bool {
 	switch filepath.Ext(path) {
 	case ".ts", ".tsx", ".js", ".mjs":
 	default:
@@ -55,11 +138,18 @@ func sourceFile(path string) bool {
 	if strings.HasSuffix(path, ".d.ts") {
 		return false
 	}
-	info, err := os.Stat(path)
+	var info os.FileInfo
+	var err error
+	if fs != nil {
+		info, err = fs.stat(path)
+	} else {
+		info, err = os.Stat(path)
+	}
 	return err == nil && info.Mode().IsRegular()
 }
-func resolveSource(candidate string) (string, bool) {
-	if sourceFile(candidate) {
+func resolveSource(candidate string) (string, bool) { return resolveSourceIn(nil, candidate) }
+func resolveSourceIn(fs *moduleFS, candidate string) (string, bool) {
+	if sourceFileIn(fs, candidate) {
 		p, err := filepath.Abs(candidate)
 		return p, err == nil
 	}
@@ -67,7 +157,7 @@ func resolveSource(candidate string) (string, bool) {
 	if ext == ".js" || ext == ".mjs" {
 		candidate = strings.TrimSuffix(candidate, ext)
 		for _, suffix := range []string{".ts", ".tsx"} {
-			if sourceFile(candidate + suffix) {
+			if sourceFileIn(fs, candidate+suffix) {
 				p, err := filepath.Abs(candidate + suffix)
 				return p, err == nil
 			}
@@ -78,7 +168,7 @@ func resolveSource(candidate string) (string, bool) {
 		return "", false
 	}
 	for _, suffix := range []string{".ts", ".tsx", ".mjs", ".js", "/index.ts", "/index.mjs", "/index.js"} {
-		if sourceFile(candidate + suffix) {
+		if sourceFileIn(fs, candidate+suffix) {
 			p, err := filepath.Abs(candidate + suffix)
 			return p, err == nil
 		}
@@ -124,6 +214,9 @@ func packageExportTarget(raw json.RawMessage, key string) (string, bool) {
 // Resolve only already-installed, static ESM source. Never run npm install,
 // package scripts, native addons or CommonJS code as a side effect of linking.
 func resolvePackage(importer, specifier string) (string, error) {
+	return resolvePackageIn(nil, importer, specifier)
+}
+func resolvePackageIn(fs *moduleFS, importer, specifier string) (string, error) {
 	parts := strings.Split(specifier, "/")
 	count := 1
 	if strings.HasPrefix(specifier, "@") {
@@ -141,8 +234,20 @@ func resolvePackage(importer, specifier string) (string, error) {
 	name := strings.Join(parts[:count], "/")
 	subpath := strings.Join(parts[count:], "/")
 	for dir := filepath.Dir(importer); ; dir = filepath.Dir(dir) {
+		if fs != nil {
+			rel, e := filepath.Rel(fs.path, dir)
+			if e != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				break
+			}
+		}
 		root := filepath.Join(dir, "node_modules", filepath.FromSlash(name))
-		data, err := os.ReadFile(filepath.Join(root, "package.json"))
+		var data []byte
+		var err error
+		if fs != nil {
+			data, err = fs.read(filepath.Join(root, "package.json"))
+		} else {
+			data, err = os.ReadFile(filepath.Join(root, "package.json"))
+		}
 		if err == nil {
 			var pkg esmPackage
 			if err := json.Unmarshal(data, &pkg); err != nil {
@@ -173,21 +278,27 @@ func resolvePackage(importer, specifier string) (string, error) {
 			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(target) {
 				return "", fmt.Errorf("module: package target escapes %s", name)
 			}
-			path, ok := resolveSource(candidate)
+			path, ok := resolveSourceIn(fs, candidate)
 			if !ok {
 				return "", fmt.Errorf("module: cannot resolve ESM package %q target %q", specifier, target)
 			}
-			realRoot, e1 := filepath.EvalSymlinks(root)
-			realPath, e2 := filepath.EvalSymlinks(path)
-			actual, e3 := filepath.Rel(realRoot, realPath)
-			if e1 != nil || e2 != nil || e3 != nil || actual == ".." || strings.HasPrefix(actual, ".."+string(filepath.Separator)) {
-				return "", fmt.Errorf("module: package target escapes %s", name)
+			if fs != nil {
+				if _, err := fs.read(path); err != nil {
+					return "", fmt.Errorf("module root: package target escapes root: %w", err)
+				}
+			} else {
+				realRoot, e1 := filepath.EvalSymlinks(root)
+				realPath, e2 := filepath.EvalSymlinks(path)
+				actual, e3 := filepath.Rel(realRoot, realPath)
+				if e1 != nil || e2 != nil || e3 != nil || actual == ".." || strings.HasPrefix(actual, ".."+string(filepath.Separator)) {
+					return "", fmt.Errorf("module: package target escapes %s", name)
+				}
 			}
 			if filepath.Ext(path) == ".js" && pkg.Type != "module" && pkg.Module == "" {
 				return "", fmt.Errorf("module: CommonJS packages are not supported: %s", name)
 			}
 			return path, nil
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return "", fmt.Errorf("module: read metadata for %s: %w", name, err)
 		}
 		if parent := filepath.Dir(dir); parent == dir {

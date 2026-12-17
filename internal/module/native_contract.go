@@ -2,7 +2,9 @@ package module
 
 import (
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/dfc-coder/dou/internal/frontend"
 )
@@ -22,7 +24,27 @@ func BuildNativeChecked(entry string) (NativeProgram, error) {
 
 func ValidateNativeContract(program NativeProgram) error {
 	for _, module := range program.Modules {
-		source, err := os.ReadFile(module.Path)
+		rootPath, err := filepath.EvalSymlinks(filepath.Dir(module.Path))
+		if err != nil {
+			return err
+		}
+		root, err := os.OpenRoot(rootPath)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(rootPath, module.Path)
+		if err != nil {
+			root.Close()
+			return fmt.Errorf("module root: %w", err)
+		}
+		file, err := root.Open(rel)
+		if err != nil {
+			root.Close()
+			return fmt.Errorf("module root: read %s: %w", module.Path, err)
+		}
+		source, err := io.ReadAll(file)
+		file.Close()
+		root.Close()
 		if err != nil {
 			return fmt.Errorf("native module: read %s for contract validation: %w", module.Path, err)
 		}

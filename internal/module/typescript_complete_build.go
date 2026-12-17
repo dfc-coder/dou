@@ -12,6 +12,9 @@ import (
 // lowerer. It keeps module linking explicit while accepting the full ES import
 // forms normalized by the official-AST frontend.
 func BuildCompleteTypeScript(entry string) (NativeProgram, error) {
+	return buildCompleteTypeScript(entry, nil)
+}
+func buildCompleteTypeScript(entry string, fs *moduleFS) (NativeProgram, error) {
 	entryPath, err := filepath.Abs(entry)
 	if err != nil {
 		return NativeProgram{}, fmt.Errorf("typescript module: resolve entry %q: %w", entry, err)
@@ -20,6 +23,7 @@ func BuildCompleteTypeScript(entry string) (NativeProgram, error) {
 		return NativeProgram{}, fmt.Errorf("typescript module: entry must be a .ts or .tsx file: %s", entry)
 	}
 	b := &completeTypeScriptBuilder{
+		fs:     fs,
 		states: make(map[string]visitState),
 		nodes:  make(map[string]*nativeSourceModule),
 	}
@@ -58,6 +62,7 @@ func BuildCompleteTypeScript(entry string) (NativeProgram, error) {
 }
 
 type completeTypeScriptBuilder struct {
+	fs     *moduleFS
 	states map[string]visitState
 	nodes  map[string]*nativeSourceModule
 	order  []string
@@ -84,7 +89,7 @@ func (b *completeTypeScriptBuilder) visit(path string) error {
 	}
 	b.states[path] = visiting
 	b.stack = append(b.stack, path)
-	node, err := analyzeCompleteTypeScript(path)
+	node, err := analyzeCompleteTypeScriptIn(b.fs, path)
 	if err != nil {
 		return err
 	}
@@ -130,7 +135,21 @@ func (b *completeTypeScriptBuilder) visit(path string) error {
 }
 
 func analyzeCompleteTypeScript(path string) (*nativeSourceModule, error) {
-	source, err := frontend.LoadTypeScriptSourceFile(path)
+	return analyzeCompleteTypeScriptIn(nil, path)
+}
+func analyzeCompleteTypeScriptIn(fs *moduleFS, path string) (*nativeSourceModule, error) {
+	if fs != nil {
+		if _, err := fs.read(path); err != nil {
+			return nil, err
+		}
+	}
+	var source *frontend.TypeScriptSourceFile
+	var err error
+	if fs != nil {
+		source, err = frontend.LoadTypeScriptSourceFileWithRoot(path, fs.path)
+	} else {
+		source, err = frontend.LoadTypeScriptSourceFile(path)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +167,7 @@ func analyzeCompleteTypeScript(path string) (*nativeSourceModule, error) {
 	for _, stmt := range program.Statements {
 		switch s := stmt.(type) {
 		case frontend.ExportStarDecl:
-			dependency, err := resolve(path, s.Path)
+			dependency, err := resolveIn(fs, path, s.Path)
 			if err != nil {
 				return nil, err
 			}
@@ -158,7 +177,7 @@ func analyzeCompleteTypeScript(path string) (*nativeSourceModule, error) {
 			}
 			node.stars = append(node.stars, dependency)
 		case frontend.ImportDecl:
-			dependency, err := resolve(path, s.Path)
+			dependency, err := resolveIn(fs, path, s.Path)
 			if err != nil {
 				return nil, err
 			}

@@ -1,22 +1,24 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
-	"path/filepath"
 	"runtime/debug"
-	"strconv"
-	"strings"
-	"time"
 
 	"github.com/dfc-coder/dou/internal/module"
 	"github.com/dfc-coder/dou/internal/runtime"
 )
 
-const usage = "usage: dou run [--max-time=<duration>] [--max-heap=<size>] [--max-stack=<frames>] [--max-output=<size>] <file.ts> [args...]\n       dou --version"
+const usage = `usage: dou run [flags] <file.ts> [args...]
+       dou --version
+
+limits:      --max-time=<duration> --max-heap=<size> --max-stack=<frames> --max-output=<size>
+permissions: --allow-read[=dir,...] --allow-write[=dir,...] --allow-net[=host[:port],...]
+             --allow-bind[=host[:port],...] --allow-env[=NAME,...] --allow-all
+modules:     --module-root=<dir>   (default: the entry file's directory)
+Without --allow-* flags a program can compute but cannot touch files, network or environment.`
 
 var version = "devel"
 
@@ -31,13 +33,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	filename, programArgs, limits, err := parseArgs(args)
+	cfg, err := parseArgs(args)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	limits := cfg.limits
 
-	program, err := module.Build(filename)
+	permissions, err := runtime.NewPermissions(cfg.grants)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer permissions.Close()
+
+	program, err := module.BuildWithRoot(cfg.filename, cfg.moduleRoot)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -47,7 +57,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// runtime's own heap poll is what terminates the program.
 		debug.SetMemoryLimit(int64(min(limits.MaxHeap, math.MaxInt64)))
 	}
-	if err := runtime.RunWithLimits(program, stdout, stderr, limits, programArgs...); err != nil {
+	if err := runtime.RunWithPermissions(program, stdout, stderr, limits, permissions, cfg.programArgs...); err != nil {
 		fmt.Fprintln(stderr, err)
 		if runtime.IsLimitExceeded(err) {
 			return 2
@@ -82,61 +92,4 @@ func currentVersion() string {
 		}
 	}
 	return version
-}
-
-func parseArgs(args []string) (filename string, programArgs []string, limits runtime.Limits, err error) {
-	if len(args) < 2 {
-		return "", nil, limits, errors.New(usage)
-	}
-	if args[0] != "run" {
-		return "", nil, limits, fmt.Errorf("unknown command %q; %s", args[0], usage)
-	}
-	for i := 1; i < len(args); i++ {
-		arg := args[i]
-		if !strings.HasPrefix(arg, "--") {
-			filename = arg
-			programArgs = args[i+1:]
-			break
-		}
-		parts := strings.SplitN(arg, "=", 2)
-		if len(parts) != 2 {
-			return "", nil, limits, fmt.Errorf("invalid flag %q; %s", arg, usage)
-		}
-		value := parts[1]
-		switch parts[0] {
-		case "--max-time":
-			limits.MaxTime, err = time.ParseDuration(value)
-			if err == nil && limits.MaxTime <= 0 {
-				err = fmt.Errorf("max-time must be positive")
-			}
-		case "--max-heap":
-			var size uint64
-			size, err = runtime.ParseLimitSize(value)
-			limits.MaxHeap = size
-		case "--max-output":
-			var size uint64
-			size, err = runtime.ParseLimitSize(value)
-			if size > uint64(^uint64(0)>>1) {
-				err = fmt.Errorf("max-output too large")
-			}
-			limits.MaxOutput = int64(size)
-		case "--max-stack":
-			limits.MaxStack, err = strconv.Atoi(value)
-			if err == nil && limits.MaxStack <= 0 {
-				err = fmt.Errorf("max-stack must be positive")
-			}
-		default:
-			return "", nil, limits, fmt.Errorf("unknown flag %q; %s", parts[0], usage)
-		}
-		if err != nil {
-			return "", nil, limits, fmt.Errorf("invalid value for %s: %w", parts[0], err)
-		}
-	}
-	if filename == "" {
-		return "", nil, limits, errors.New(usage)
-	}
-	if filepath.Ext(filename) != ".ts" {
-		return "", nil, limits, fmt.Errorf("Dou expects a .ts source file; %s", usage)
-	}
-	return filename, programArgs, limits, nil
 }
