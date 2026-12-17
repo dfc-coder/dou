@@ -141,9 +141,15 @@ func (l *completeTypeScriptLowerer) lowerStatement(node TypeScriptNode) ([]State
 	case TypeScriptKindWhileStatement:
 		stmt, err := l.lowerWhile(node)
 		return oneStatement(stmt, err)
+	case TypeScriptKindDoStatement:
+		return l.lowerDoStatement(node)
 	case TypeScriptKindForStatement:
 		stmt, err := l.lowerFor(node)
 		return oneStatement(stmt, err)
+	case TypeScriptKindForInStatement:
+		return l.lowerForEachStatement(node, false)
+	case TypeScriptKindForOfStatement:
+		return l.lowerForEachStatement(node, true)
 	case TypeScriptKindSwitchStatement:
 		return l.lowerSwitch(node)
 	case TypeScriptKindBreakStatement:
@@ -1336,6 +1342,10 @@ func (l *completeTypeScriptLowerer) lowerBinary(node TypeScriptNode) (Expression
 			opIndex, op = i, "??"
 			break
 		}
+		if candidate, ok := completeAssignmentOperator(child.Kind); ok {
+			opIndex, op = i, candidate
+			break
+		}
 		if candidate, ok := typeScriptBinaryOperator(child.Kind); ok {
 			opIndex, op = i, candidate
 			break
@@ -1383,6 +1393,17 @@ func (l *completeTypeScriptLowerer) lowerBinary(node TypeScriptNode) (Expression
 		default:
 			return nil, l.base.gap(node, "assignment target")
 		}
+	}
+	switch op {
+	case "+=", "-=", "*=", "/=", "%=", "&&=", "||=", "??=":
+		value, err := l.lowerCompoundAssignment(left, right, op)
+		if err != nil {
+			return nil, err
+		}
+		if value == nil {
+			return nil, l.base.gap(node, "compound assignment target")
+		}
+		return value, nil
 	}
 	return BinaryExpr{Op: op, Left: left, Right: right}, nil
 }

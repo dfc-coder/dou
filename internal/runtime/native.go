@@ -666,6 +666,10 @@ func (f *nativeFrame) callBuiltin(builtin *nativeBuiltin, args []NativeValue) (N
 	switch builtin.name {
 	case "__dou_apply":
 		return f.nativeApply(args)
+	case "__dou_values":
+		return nativeIterableValues(args)
+	case "__dou_keys":
+		return nativeEnumerableKeys(args)
 	case "Object.assign":
 		return nativeObjectAssign(args)
 	case "Error", "TypeError", "RangeError":
@@ -868,6 +872,10 @@ func nativeGlobal(name string) (NativeValue, bool) {
 		return nativeBuiltinValue(nativeAwaitBuiltinName, NativeValue{}), true
 	case "__dou_apply":
 		return nativeBuiltinValue("__dou_apply", NativeValue{}), true
+	case "__dou_values":
+		return nativeBuiltinValue("__dou_values", NativeValue{}), true
+	case "__dou_keys":
+		return nativeBuiltinValue("__dou_keys", NativeValue{}), true
 	case "Object":
 		return nativeObjectValue(map[string]NativeValue{
 			"assign": nativeBuiltinValue("Object.assign", NativeValue{}),
