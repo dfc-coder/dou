@@ -11,12 +11,12 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
         with:
           go-version: '1.25.x'
           cache: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Install pinned Microsoft native TypeScript frontend
@@ -105,7 +105,7 @@ jobs:
           TS
           (
             cd "$RUNNER_TEMP/dou-tla-smoke"
-            output=$(PATH=/nonexistent "$GITHUB_WORKSPACE/dou" run main.ts)
+            output=$(PATH=/nonexistent "$GITHUB_WORKSPACE/dou" run --allow-read=. main.ts)
             test "$output" = "hello from tla"
           )
       - name: TypeScript file I/O smoke test
@@ -122,7 +122,7 @@ jobs:
           TS
           (
             cd "$RUNNER_TEMP/dou-fs-smoke"
-            output=$(PATH=/nonexistent "$GITHUB_WORKSPACE/dou" run main.ts)
+            output=$(PATH=/nonexistent "$GITHUB_WORKSPACE/dou" run --allow-read=. --allow-write=. main.ts)
             test "$output" = "hello file io"
             cmp input.txt output.txt
           )
@@ -140,7 +140,7 @@ jobs:
           TS
           (
             cd "$RUNNER_TEMP/dou-binary-smoke"
-            output=$(PATH=/nonexistent "$GITHUB_WORKSPACE/dou" run main.ts)
+            output=$(PATH=/nonexistent "$GITHUB_WORKSPACE/dou" run --allow-read=. --allow-write=. main.ts)
             test "$output" = "true 4 0 255 128 1"
             cmp input.bin output.bin
           )
@@ -180,7 +180,7 @@ jobs:
             -duration 200ms \
             -out "$RUNNER_TEMP/dou-b0.json"
           test -s "$RUNNER_TEMP/dou-b0.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: dou-benchmark-smoke
           path: ${{ runner.temp }}/dou-b0.json

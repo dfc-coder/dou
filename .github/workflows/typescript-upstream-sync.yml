@@ -1,0 +1,109 @@
+name: TypeScript upstream sync
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Fast-forward fork main and prepare a candidate (requires TYPESCRIPT_SYNC_TOKEN)'
+        type: boolean
+        default: false
+  push:
+    branches:
+      - automation/typescript-upstream-sync
+
+permissions:
+  contents: read
+
+concurrency:
+  group: typescript-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      candidate: ${{ steps.sync.outputs.candidate || steps.plan.outputs.candidate }}
+      branch: ${{ steps.sync.outputs.branch || steps.plan.outputs.branch }}
+      upstream: ${{ steps.sync.outputs.upstream || steps.plan.outputs.upstream }}
+      integration: ${{ steps.sync.outputs.integration || steps.plan.outputs.integration }}
+      go_version: ${{ steps.sync.outputs.go_version || steps.plan.outputs.go_version }}
+      harness: ${{ steps.sync.outputs.harness || steps.plan.outputs.harness }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Unit tests
+        run: python -m unittest discover -s tools -p test_typescript_sync.py -v
+      - name: Plan without writes
+        id: plan
+        if: github.ref != 'refs/heads/main' || (github.event_name != 'schedule' && !inputs.apply)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/typescript_sync.py prepare
+      - name: Sync mirror and prepare candidate
+        id: sync
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.apply)
+        env:
+          GH_TOKEN: ${{ secrets.TYPESCRIPT_SYNC_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::TYPESCRIPT_SYNC_TOKEN is not configured"
+            exit 1
+          fi
+          python tools/typescript_sync.py prepare --apply
+
+  validate:
+    needs: prepare
+    if: needs.prepare.outputs.candidate != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.harness }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ needs.prepare.outputs.go_version }}
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Verify embedded frontend against Dou
+        env:
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+        run: bash experiments/embedded-frontend/run.sh "$CANDIDATE"
+
+  publish:
+    needs: [prepare, validate]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.apply)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Open draft PR for human review
+        env:
+          GH_TOKEN: ${{ secrets.TYPESCRIPT_SYNC_TOKEN }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          BRANCH: ${{ needs.prepare.outputs.branch }}
+          UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+          INTEGRATION: ${{ needs.prepare.outputs.integration }}
+          HARNESS: ${{ needs.prepare.outputs.harness }}
+          VERSION: ${{ needs.prepare.outputs.go_version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python tools/typescript_sync.py publish \
+            --candidate "$CANDIDATE" --branch "$BRANCH" \
+            --upstream "$UPSTREAM" --integration "$INTEGRATION" \
+            --harness "$HARNESS" --version "$VERSION" --run-url "$RUN_URL"
