@@ -11,9 +11,9 @@ import (
 	"unicode/utf8"
 )
 
-// TypeScriptSyntaxKind is the numeric SyntaxKind emitted by the pinned
-// Microsoft TypeScript frontend. Values are pinned together with
-// TypeScriptCompilerCommit; only kinds used by Dou lowering are named here.
+// TypeScriptSyntaxKind uses the numeric SyntaxKinds of the pinned protocol 8
+// compiler as the lowering contract. Protocol 10 is normalized at decode time;
+// only kinds used by Dou lowering are named here.
 type TypeScriptSyntaxKind uint32
 
 const (
@@ -40,9 +40,12 @@ const (
 )
 
 const (
-	typeScriptASTProtocolVersion = 8
-	typeScriptASTHeaderSize      = 44
-	typeScriptASTNodeSize        = 28
+	typeScriptASTProtocolVersion  = 8
+	typeScriptASTHeaderSize       = 44
+	typeScriptASTProtocolV10      = 10
+	typeScriptASTHeaderV10Size    = 64
+	typeScriptHeaderBinderDataV10 = 60
+	typeScriptASTNodeSize         = 28
 
 	// The pinned Microsoft encoder stores ProtocolVersion in the high byte of
 	// HeaderOffsetMetadata. Its own decoder reads HeaderOffsetMetadata+3.
@@ -184,11 +187,25 @@ func decodeTypeScriptSourceFile(data []byte) (*TypeScriptSourceFile, error) {
 		return nil, fmt.Errorf("typescript frontend: SourceFile AST header is truncated: %d bytes", len(data))
 	}
 	version := data[typeScriptHeaderProtocolVersion]
-	if version != typeScriptASTProtocolVersion {
+	headerSize := typeScriptASTHeaderSize
+	switch version {
+	case typeScriptASTProtocolVersion:
+	case typeScriptASTProtocolV10:
+		headerSize = typeScriptASTHeaderV10Size
+		if len(data) < headerSize {
+			return nil, fmt.Errorf("typescript frontend: SourceFile AST protocol 10 header is truncated: %d bytes", len(data))
+		}
+		// The direct EncodeSourceFile API has no appended binder payload. Do not
+		// interpret binder metadata as AST nodes if another encoder includes it.
+		if readTypeScriptUint32(data, typeScriptHeaderBinderDataV10) != 0 {
+			return nil, errors.New("typescript frontend: SourceFile AST binder data is not supported")
+		}
+	default:
 		return nil, fmt.Errorf(
-			"typescript frontend: unsupported SourceFile AST protocol %d; pinned frontend expects %d",
+			"typescript frontend: unsupported SourceFile AST protocol %d; expected %d or %d",
 			version,
 			typeScriptASTProtocolVersion,
+			typeScriptASTProtocolV10,
 		)
 	}
 
@@ -198,7 +215,7 @@ func decodeTypeScriptSourceFile(data []byte) (*TypeScriptSourceFile, error) {
 	structuredAt := int(readTypeScriptUint32(data, typeScriptHeaderStructured))
 	nodesAt := int(readTypeScriptUint32(data, typeScriptHeaderNodes))
 
-	if !(typeScriptASTHeaderSize <= stringOffsetsAt &&
+	if !(headerSize <= stringOffsetsAt &&
 		stringOffsetsAt <= stringDataAt &&
 		stringDataAt <= extendedDataAt &&
 		extendedDataAt <= structuredAt &&
@@ -249,6 +266,11 @@ func decodeTypeScriptSourceFile(data []byte) (*TypeScriptSourceFile, error) {
 			Data:   readTypeScriptUint32(data, base+typeScriptNodeData),
 			Flags:  readTypeScriptUint32(data, base+typeScriptNodeFlags),
 		}
+		if version == typeScriptASTProtocolV10 {
+			if err := normalizeTypeScriptV10Node(&node); err != nil {
+				return nil, err
+			}
+		}
 		if node.Next < 0 || node.Next >= nodeCount || node.Parent < 0 || node.Parent >= nodeCount {
 			return nil, fmt.Errorf("typescript frontend: SourceFile node %d has invalid links", i)
 		}
@@ -297,6 +319,32 @@ func decodeTypeScriptSourceFile(data []byte) (*TypeScriptSourceFile, error) {
 		return nil, errors.New("typescript frontend: SourceFile contains invalid UTF-8")
 	}
 	return view, nil
+}
+
+// normalizeTypeScriptV10Node translates only the wire-level changes verified
+// against Microsoft's kind_generated.go and encoder_generated.go at
+// 936387e23bdb49cda89ab1bd81b8e04b2a7eb077. It does not lower new syntax.
+// Protocol 10 removes ImmediateKeyword (139) and adds SourceKeyword (166).
+// InferKeyword through DeferKeyword move down one; all other kinds keep their
+// numbers. DefaultClause now has only a Statements child (bit 0, formerly bit 1).
+func normalizeTypeScriptV10Node(node *TypeScriptNode) error {
+	switch {
+	case node.Kind >= 139 && node.Kind <= 165:
+		node.Kind++
+	case node.Kind == 166:
+		return fmt.Errorf("typescript frontend: source-phase import keyword is not supported (node %d)", node.Index)
+	}
+	switch node.Kind {
+	case 274: // ImportClause: new phase modifier 3 is source-phase import.
+		if node.Data&typeScriptNodeDataTypeMask == 0 && (node.Data>>24)&0x3f == 3 {
+			return fmt.Errorf("typescript frontend: source-phase imports are not supported (node %d)", node.Index)
+		}
+	case 298: // DefaultClause: map its child mask back to protocol 8.
+		if node.Data&typeScriptNodeDataTypeMask == 0 {
+			node.Data = (node.Data &^ 1) | ((node.Data & 1) << 1)
+		}
+	}
+	return nil
 }
 
 // Children returns the direct structural children of node index in Microsoft AST
