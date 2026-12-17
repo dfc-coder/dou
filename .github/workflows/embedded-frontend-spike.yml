@@ -1,0 +1,21 @@
+name: embedded frontend spike
+
+on:
+  push:
+    branches:
+      - research/embed-native-typescript-frontend
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  embedded-parser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - run: bash experiments/embedded-frontend/run.sh

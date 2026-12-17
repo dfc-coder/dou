@@ -1,0 +1,35 @@
+// Package doubridge is the proposed minimal public boundary for Dou.
+// This file is intended to live at tsc/doubridge/bridge.go in the fork.
+package doubridge
+
+import (
+	"fmt"
+
+	"github.com/microsoft/TypeScript/tsc/internal/api/encoder"
+	"github.com/microsoft/TypeScript/tsc/internal/ast"
+	"github.com/microsoft/TypeScript/tsc/internal/core"
+	"github.com/microsoft/TypeScript/tsc/internal/parser"
+	"github.com/microsoft/TypeScript/tsc/internal/tspath"
+)
+
+// ParseTypeScript parses in-memory TypeScript source and returns the official
+// binary SourceFile encoding. This intentionally does not build a Program,
+// resolve modules, perform type checking, or access the filesystem.
+func ParseTypeScript(fileName, source string) ([]byte, error) {
+	if tspath.GetEncodedRootLength(fileName) == 0 || tspath.NormalizePath(fileName) != fileName {
+		return nil, fmt.Errorf("typescript: expected a normalized absolute file name: %q", fileName)
+	}
+
+	file := parser.ParseSourceFile(ast.SourceFileParseOptions{
+		FileName: fileName,
+		Path:     tspath.Path(fileName),
+	}, source, core.ScriptKindTS)
+	if diagnostics := file.Diagnostics(); len(diagnostics) != 0 {
+		return nil, fmt.Errorf("typescript: %d parse diagnostics", len(diagnostics))
+	}
+	data, _, err := encoder.EncodeSourceFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("typescript: encode SourceFile: %w", err)
+	}
+	return data, nil
+}
