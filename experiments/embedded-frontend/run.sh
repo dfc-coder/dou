@@ -37,8 +37,7 @@ go version -m "$work/dou-bin"
 # No compiler executable, environment configuration, or PATH lookups are needed.
 # The sentinel enables legacy test guards and cannot resolve to any executable.
 env -i PATH=/nonexistent DOU_TYPESCRIPT_COMPILER=/nonexistent "$work/frontend.test" -test.v
-env -i PATH=/nonexistent DOU_TYPESCRIPT_COMPILER=/nonexistent "$work/compatibility.test" -test.run '^TestTypeScriptCompatibilityBaseline
- -test.v
+env -i PATH=/nonexistent DOU_TYPESCRIPT_COMPILER=/nonexistent "$work/compatibility.test" -test.run '^TestTypeScriptCompatibilityBaseline$' -test.v
 
 # Execute the actual Dou CLI with two TypeScript files and no frontend executable.
 mkdir "$work/smoke"
@@ -49,3 +48,7 @@ test "$output" = 42
 printf 'Embedded CLI output: %s\n' "$output"
 printf 'Embedded CLI bytes: %s\n' "$(wc -c < "$work/dou-bin")"
 
+# The invalid compiler path is intentional: the embedded backend must handle all frontend calls.
+DOU_TYPESCRIPT_COMPILER=/nonexistent go test -mod=mod -tags="$tags" ./internal/... ./cmd/...
+go vet -mod=mod -tags="$tags" ./internal/... ./cmd/...
+CGO_ENABLED=1 DOU_TYPESCRIPT_COMPILER=/nonexistent go test -mod=mod -race -tags="$tags" ./internal/... ./cmd/...
