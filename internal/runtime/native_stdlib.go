@@ -289,6 +289,11 @@ func (f *nativeFrame) callStandardBuiltin(builtin *nativeBuiltin, args []NativeV
 		}
 		return stringValue(strconv.FormatFloat(n, 'f', digits, 64)), true, nil
 	case "Array":
+		if len(args) == 1 && args[0].Kind == NativeNumber {
+			if err := f.runtime.checkArrayLength(args[0].Number); err != nil {
+				return NativeValue{}, true, err
+			}
+		}
 		v, e := nativeConstructArray(args)
 		return v, true, e
 	case "Array.of":
@@ -361,9 +366,14 @@ func (f *nativeFrame) nativeArrayBuiltin(name string, receiver NativeValue, args
 			sep = nativeString(first)
 		}
 		parts := make([]string, n)
+		total := len(sep) * n
 		for i, v := range items {
 			if v.Kind != NativeNull && v.Kind != NativeUndefined {
 				parts[i] = nativeString(v)
+				total += len(parts[i])
+			}
+			if err := f.runtime.checkStringLength(total); err != nil {
+				return NativeValue{}, err
 			}
 		}
 		return stringValue(strings.Join(parts, sep)), nil
@@ -838,8 +848,11 @@ func (f *nativeFrame) nativeExtraStringBuiltin(name, text string, args []NativeV
 		return numberValue(-1), true, nil
 	case "repeat":
 		n := nativeInteger(a)
-		if n < 0 || n > nativeMaxArrayLength || (len(text) > 0 && n > nativeMaxArrayLength/len(text)) {
-			return NativeValue{}, true, nativeRangeError("invalid or excessive repeat count")
+		if n < 0 || n > nativeMaxArrayLength || (len(text) > 0 && n > nativeMaxArrayLength/len(text)) || (len(text) > 0 && n > (1<<29)/len(text)) {
+			return NativeValue{}, true, nativeRangeError("Invalid string length")
+		}
+		if err := f.runtime.checkStringLength(n * len(text)); err != nil {
+			return NativeValue{}, true, err
 		}
 		return stringValue(strings.Repeat(text, n)), true, nil
 	case "padStart", "padEnd":
@@ -848,8 +861,11 @@ func (f *nativeFrame) nativeExtraStringBuiltin(name, text string, args []NativeV
 		if count <= 0 {
 			return stringValue(text), true, nil
 		}
-		if count > nativeMaxArrayLength {
-			return NativeValue{}, true, nativeRangeError("excessive string padding")
+		if count > nativeMaxArrayLength || count > 1<<29 {
+			return NativeValue{}, true, nativeRangeError("Invalid string length")
+		}
+		if err := f.runtime.checkStringLength(len(text) + count); err != nil {
+			return NativeValue{}, true, err
 		}
 		fill := " "
 		if arg(args, 1).Kind != NativeUndefined {

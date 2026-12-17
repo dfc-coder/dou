@@ -44,17 +44,14 @@ func nativePromiseValue(promise *nativePromise) NativeValue {
 }
 
 func (r *nativeRuntime) queueMicrotask(task func() error) {
-	r.microtasks = append(r.microtasks, task)
+	r.microtasks.push(task)
 }
 
 func (r *nativeRuntime) drainMicrotasks() error {
-	for len(r.microtasks) > 0 {
-		tasks := r.microtasks
-		r.microtasks = nil
-		for _, task := range tasks {
-			if err := task(); err != nil {
-				return err
-			}
+	for r.microtasks.len > 0 {
+		task := r.microtasks.pop()
+		if err := task(); err != nil {
+			return err
 		}
 	}
 

@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"sync"
@@ -63,11 +64,16 @@ func (s *nativeHostRunState) close() {
 type nativeHostRuntime struct {
 	tasks            chan nativeHostTask
 	refs             int
+	pendingOps       int
+	outgoingRequests int
 	state            *nativeHostRunState
 	dou              NativeValue
 	nextHTTPServerID int
 	nextTimerID      int
 	timers           map[int]*nativeTimer
+	timerHeap        nativeTimerHeap
+	timer            *time.Timer
+	timerSeq         uint64
 	httpServers      map[int]*nativeHTTPServer
 }
 
@@ -115,8 +121,10 @@ func (h *nativeHostRuntime) unref() {
 }
 
 func (h *nativeHostRuntime) finish(_ bool) {
-	// Successful execution has drained all referenced work. Closing the state
-	// first also releases workers whose timer was canceled while posting.
+	if h.timer != nil {
+		h.timer.Stop()
+	}
+	// Closing state releases host I/O workers still posting tasks.
 	h.state.close()
 	h.state.workers.Wait()
 }
@@ -148,32 +156,136 @@ func (r *nativeRuntime) runUntilIdle() error {
 		return nil
 	}
 
-	for {
-		for {
-			select {
-			case task := <-r.host.tasks:
-				if err := task(); err != nil {
-					return err
-				}
-				if err := r.drainMicrotasks(); err != nil {
-					return err
-				}
-			default:
-				goto drained
+	return r.runEventLoop(func() bool { return false }, true)
+}
+
+// nativeHostTaskBatch bounds host tasks run before timers get another turn.
+const nativeHostTaskBatch = 64
+
+// runHostTasks runs up to nativeHostTaskBatch queued host tasks without
+// blocking, draining microtasks after each, and reports how many ran.
+func (r *nativeRuntime) runHostTasks(done func() bool) (int, error) {
+	for ran := 0; ran < nativeHostTaskBatch; ran++ {
+		select {
+		case task := <-r.host.tasks:
+			if err := task(); err != nil {
+				return ran + 1, err
 			}
+			if err := r.drainMicrotasks(); err != nil {
+				return ran + 1, err
+			}
+			if done() {
+				return ran + 1, nil
+			}
+		default:
+			return ran, nil
 		}
+	}
+	return nativeHostTaskBatch, nil
+}
 
-	drained:
-		if r.host.refs == 0 {
-			return nil
-		}
-
-		task := <-r.host.tasks
-		if err := task(); err != nil {
-			return err
-		}
+func (r *nativeRuntime) runEventLoop(done func() bool, returnWhenIdle bool) error {
+	host := r.host
+	for {
 		if err := r.drainMicrotasks(); err != nil {
 			return err
+		}
+		if done() {
+			return nil
+		}
+		// Snapshot "now" once: an interval slower than its period re-arms in the
+		// past and would otherwise stay due forever, starving host tasks.
+		batchEnd := time.Now()
+		for len(host.timerHeap.entries) > 0 && !host.timerHeap.entries[0].deadline.After(batchEnd) {
+			timer := host.timerHeap.pop()
+			if host.timers[timer.id] != timer {
+				continue
+			}
+			started := time.Now()
+			if !timer.interval {
+				delete(host.timers, timer.id)
+				host.unref()
+			}
+			err := timer.callback()
+			if err != nil {
+				if timer.interval && host.timers[timer.id] == timer {
+					delete(host.timers, timer.id)
+					host.unref()
+				}
+				return err
+			}
+			if timer.interval && host.timers[timer.id] == timer {
+				host.timerSeq++
+				timer.seq = host.timerSeq
+				timer.deadline = started.Add(timer.delay)
+				host.timerHeap.push(timer)
+			}
+			if err := r.drainMicrotasks(); err != nil {
+				return err
+			}
+			if done() {
+				return nil
+			}
+		}
+		// Bounded batch: a saturating host-task stream must not starve timers.
+		ran, err := r.runHostTasks(done)
+		if err != nil || done() {
+			return err
+		}
+		if ran == nativeHostTaskBatch {
+			continue
+		}
+		if host.refs == 0 && returnWhenIdle {
+			return nil
+		}
+		if host.refs == 0 && !returnWhenIdle {
+			return fmt.Errorf("native runtime: top-level await cannot make progress")
+		}
+		var timerC <-chan time.Time
+		if len(host.timerHeap.entries) > 0 {
+			delay := time.Until(host.timerHeap.entries[0].deadline)
+			if delay < 0 {
+				delay = 0
+			}
+			if host.timer == nil {
+				host.timer = time.NewTimer(delay)
+			} else {
+				host.timer.Stop()
+				host.timer.Reset(delay)
+			}
+			timerC = host.timer.C
+		} else if host.timer != nil {
+			host.timer.Stop()
+		}
+		var deadlineC <-chan time.Time
+		var deadlineTimer *time.Timer
+		if r.limits.MaxTime > 0 {
+			remaining := r.limits.MaxTime - time.Since(r.started)
+			if remaining <= 0 {
+				return nativeBudgetError{limit: "max-time"}
+			}
+			deadlineTimer = time.NewTimer(remaining)
+			deadlineC = deadlineTimer.C
+		}
+		select {
+		case task := <-host.tasks:
+			if deadlineTimer != nil {
+				deadlineTimer.Stop()
+			}
+			if err := task(); err != nil {
+				return err
+			}
+		case <-timerC:
+			if deadlineTimer != nil {
+				deadlineTimer.Stop()
+			}
+		case <-deadlineC:
+			return nativeBudgetError{limit: "max-time"}
+		case <-host.state.done:
+			if deadlineTimer != nil {
+				deadlineTimer.Stop()
+			}
+			return nil
 		}
 	}
 }
@@ -253,25 +365,19 @@ func (f *nativeFrame) nativeSleep(args []NativeValue) (NativeValue, error) {
 	}
 
 	host := f.runtime.host
-	state := host.state
-	host.ref()
-	state.workers.Add(1)
-	go func() {
-		defer state.workers.Done()
-
-		timer := time.NewTimer(time.Duration(int64(milliseconds)) * time.Millisecond)
-		defer timer.Stop()
-
-		select {
-		case <-timer.C:
-			state.post(host, func() error {
-				defer host.unref()
-				f.runtime.resolvePromise(promise, NativeValue{Kind: NativeUndefined})
-				return nil
-			})
-		case <-state.done:
-		}
-	}()
+	if len(host.timers) >= nativeMaxLiveTimers {
+		return NativeValue{}, nativeRangeError("Too many pending timers")
+	}
+	host.nextTimerID++
+	timer := &nativeTimer{
+		id:    host.nextTimerID,
+		delay: time.Duration(int64(milliseconds)) * time.Millisecond,
+		callback: func() error {
+			f.runtime.resolvePromise(promise, NativeValue{Kind: NativeUndefined})
+			return nil
+		},
+	}
+	f.addTimer(timer)
 	return value, nil
 }
 
@@ -300,20 +406,23 @@ func (f *nativeFrame) nativeReadText(args []NativeValue) (NativeValue, error) {
 	}
 
 	host := f.runtime.host
+	if err := host.beginOp(); err != nil {
+		return NativeValue{}, err
+	}
 	state := host.state
 	promise := f.runtime.newPromise()
-	host.ref()
+	readLimit := f.runtime.allocLimit()
 	state.workers.Add(1)
 	go func() {
 		defer state.workers.Done()
 
-		data, readErr := os.ReadFile(path)
+		data, readErr := readFileCapped(path, readLimit)
 		if readErr == nil && !utf8.Valid(data) {
 			readErr = fmt.Errorf("file is not valid UTF-8")
 		}
 		text := string(data)
 		state.post(host, func() error {
-			defer host.unref()
+			defer host.endOp()
 			if readErr != nil {
 				f.runtime.rejectPromise(promise, nativeErrorValue("Error", fmt.Sprintf("dou.fs.readText %q: %v", path, readErr)))
 				return nil
@@ -339,16 +448,18 @@ func (f *nativeFrame) nativeWriteText(args []NativeValue) (NativeValue, error) {
 	}
 
 	host := f.runtime.host
+	if err := host.beginOp(); err != nil {
+		return NativeValue{}, err
+	}
 	state := host.state
 	promise := f.runtime.newPromise()
-	host.ref()
 	state.workers.Add(1)
 	go func() {
 		defer state.workers.Done()
 
 		writeErr := os.WriteFile(path, []byte(text), 0o666)
 		state.post(host, func() error {
-			defer host.unref()
+			defer host.endOp()
 			if writeErr != nil {
 				f.runtime.rejectPromise(promise, nativeErrorValue("Error", fmt.Sprintf("dou.fs.writeText %q: %v", path, writeErr)))
 				return nil
@@ -370,16 +481,19 @@ func (f *nativeFrame) nativeReadFile(args []NativeValue) (NativeValue, error) {
 	}
 
 	host := f.runtime.host
+	if err := host.beginOp(); err != nil {
+		return NativeValue{}, err
+	}
 	state := host.state
 	promise := f.runtime.newPromise()
-	host.ref()
+	readLimit := f.runtime.allocLimit()
 	state.workers.Add(1)
 	go func() {
 		defer state.workers.Done()
 
-		data, readErr := os.ReadFile(path)
+		data, readErr := readFileCapped(path, readLimit)
 		state.post(host, func() error {
-			defer host.unref()
+			defer host.endOp()
 			if readErr != nil {
 				f.runtime.rejectPromise(promise, nativeErrorValue("Error", fmt.Sprintf("dou.fs.readFile %q: %v", path, readErr)))
 				return nil
@@ -408,16 +522,18 @@ func (f *nativeFrame) nativeWriteFile(args []NativeValue) (NativeValue, error) {
 	}
 
 	host := f.runtime.host
+	if err := host.beginOp(); err != nil {
+		return NativeValue{}, err
+	}
 	state := host.state
 	promise := f.runtime.newPromise()
-	host.ref()
 	state.workers.Add(1)
 	go func(data []byte) {
 		defer state.workers.Done()
 
 		writeErr := os.WriteFile(path, data, 0o666)
 		state.post(host, func() error {
-			defer host.unref()
+			defer host.endOp()
 			if writeErr != nil {
 				f.runtime.rejectPromise(promise, nativeErrorValue("Error", fmt.Sprintf("dou.fs.writeFile %q: %v", path, writeErr)))
 				return nil
@@ -427,6 +543,40 @@ func (f *nativeFrame) nativeWriteFile(args []NativeValue) (NativeValue, error) {
 		})
 	}(data)
 	return nativePromiseValue(promise), nil
+}
+
+// beginOp reserves a pending host operation slot and keeps the loop alive until
+// endOp. Over the quota it fails without enqueueing anything.
+func (h *nativeHostRuntime) beginOp() error {
+	if h.pendingOps >= nativeMaxPendingHostOps {
+		return nativeRangeError("Too many pending host operations")
+	}
+	h.pendingOps++
+	h.ref()
+	return nil
+}
+
+func (h *nativeHostRuntime) endOp() {
+	h.pendingOps--
+	h.unref()
+}
+
+// readFileCapped reads a whole file but refuses to hold more than limit bytes,
+// so /dev/zero or a huge file cannot exhaust memory.
+func readFileCapped(path string, limit int) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > limit {
+		return nil, fmt.Errorf("file exceeds the %d byte read limit", limit)
+	}
+	return data, nil
 }
 
 func nativeHostStringArg(args []NativeValue, index int, api, subject string) (string, error) {

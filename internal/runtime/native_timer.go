@@ -5,14 +5,7 @@ import (
 	"time"
 )
 
-type nativeTimer struct {
-	id       int
-	callback NativeValue
-	args     []NativeValue
-	delay    time.Duration
-	interval bool
-	cancel   chan struct{}
-}
+const nativeMaxLiveTimers = 1 << 18
 
 func (f *nativeFrame) nativeStartTimer(args []NativeValue, interval bool) (NativeValue, error) {
 	callback := arg(args, 0)
@@ -27,52 +20,42 @@ func (f *nativeFrame) nativeStartTimer(args []NativeValue, interval bool) (Nativ
 	if math.IsNaN(ms) || ms < 1 || ms > 2147483647 {
 		ms = 1
 	}
-	host.nextTimerID++
-	timer := &nativeTimer{id: host.nextTimerID, callback: callback, delay: time.Duration(math.Trunc(ms)) * time.Millisecond, interval: interval, cancel: make(chan struct{})}
-	if len(args) > 2 {
-		timer.args = append([]NativeValue(nil), args[2:]...)
+	delay := time.Duration(math.Trunc(ms)) * time.Millisecond
+	if len(host.timers) >= nativeMaxLiveTimers {
+		return NativeValue{}, nativeRangeError("Too many pending timers")
 	}
-	host.timers[timer.id] = timer
-	host.ref()
-	f.scheduleNativeTimer(timer)
+	host.nextTimerID++
+	timer := &nativeTimer{id: host.nextTimerID, delay: delay, interval: interval, clearable: true}
+	if len(args) > 2 {
+		values := append([]NativeValue(nil), args[2:]...)
+		timer.callback = func() error { _, err := f.call(callback, values); return err }
+	} else {
+		timer.callback = func() error { _, err := f.call(callback, nil); return err }
+	}
+	f.addTimer(timer)
 	return numberValue(float64(timer.id)), nil
 }
+
+func (f *nativeFrame) addTimer(timer *nativeTimer) {
+	host := f.runtime.host
+	host.timerSeq++
+	timer.seq = host.timerSeq
+	timer.deadline = time.Now().Add(timer.delay)
+	host.timers[timer.id] = timer
+	host.timerHeap.push(timer)
+	host.ref()
+}
+
 func (f *nativeFrame) nativeClearTimer(id int) {
 	host := f.runtime.host
 	if host == nil {
 		return
 	}
-	if timer, ok := host.timers[id]; ok {
+	if timer, ok := host.timers[id]; ok && timer.clearable {
 		delete(host.timers, id)
-		close(timer.cancel)
+		if timer.index >= 0 {
+			host.timerHeap.remove(timer.index)
+		}
 		host.unref()
 	}
-}
-func (f *nativeFrame) scheduleNativeTimer(timer *nativeTimer) {
-	host := f.runtime.host
-	state := host.state
-	state.workers.Add(1)
-	go func() {
-		defer state.workers.Done()
-		t := time.NewTimer(timer.delay)
-		defer t.Stop()
-		select {
-		case <-timer.cancel:
-		case <-state.done:
-		case <-t.C:
-			state.post(host, func() error {
-				if host.timers[timer.id] != timer {
-					return nil
-				}
-				if !timer.interval {
-					f.nativeClearTimer(timer.id)
-				}
-				_, err := f.call(timer.callback, timer.args)
-				if err == nil && timer.interval && host.timers[timer.id] == timer {
-					f.scheduleNativeTimer(timer)
-				}
-				return err
-			})
-		}
-	}()
 }

@@ -64,9 +64,11 @@ TypeScript/installed-ESM integration fixture in `m10_typescript_test.go`.
   `Symbol.toPrimitive`, `Symbol` and `BigInt` are unsupported. `Object.create`
   is unavailable, so null-prototype conversion cannot be exercised. `Array.join`,
   `console.log` and default sort comparators ignore user conversion methods.
-  Unbounded recursion (plain calls, `valueOf`, getters, setters and `new`
-  recursion) can terminate the process with a Go stack overflow. Do not infer
-  conformance from accepted syntax.
+  JavaScript recursion through calls, getters, setters, coercion methods and
+  constructors is limited to 10,000 active frames and throws a catchable
+  `RangeError`. Recursion contained wholly inside Go builtins (such as deeply
+  nested `JSON.stringify` or array `String()` conversion) remains unbounded and
+  can still exhaust the Go stack. Do not infer conformance from accepted syntax.
 - Classes are `typeof "function"`; class declarations have TDZ behavior.
   Instance methods live on the prototype, not as own per-instance properties,
   and a bare extracted method receives `this === undefined`.
@@ -78,8 +80,8 @@ TypeScript/installed-ESM integration fixture in `m10_typescript_test.go`.
   Unicode, matching offsets and replacement edge cases are not fully equivalent.
   Date parsing is limited to supported ISO forms; no full locale formatting.
 - Collection iterators and for-of use materialized values, rather than the
-  complete live-iterator protocol. Timer ordering for equal deadlines, promise
-  edge cases and complete event-loop semantics remain to be conformed.
+  complete live-iterator protocol. Promise edge cases and complete event-loop
+  semantics remain to be conformed.
 - Package linking is static and local: no package installer, CommonJS,
   Node built-ins/native addons, conditional export patterns, cyclic live
   bindings or computed dynamic imports. No Node.js/browser runtime emulation.

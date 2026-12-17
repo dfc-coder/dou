@@ -110,6 +110,12 @@ func (f *nativeFrame) binary(op module.NativeOp, left, right NativeValue) (Nativ
 			if e != nil {
 				return NativeValue{}, e
 			}
+			if len(ls) > 1<<29-len(rs) {
+				return NativeValue{}, nativeRangeError("Invalid string length")
+			}
+			if err := f.runtime.checkStringLength(len(ls) + len(rs)); err != nil {
+				return NativeValue{}, err
+			}
 			return stringValue(ls + rs), nil
 		}
 		a, e := f.toNumber(l)

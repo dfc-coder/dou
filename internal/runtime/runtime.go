@@ -16,3 +16,8 @@ func Run(program module.NativeProgram, stdout io.Writer, programArgs ...string) 
 func RunWithOutput(program module.NativeProgram, stdout, stderr io.Writer, programArgs ...string) error {
 	return runProgram(program, stdout, stderr, programArgs...)
 }
+
+// RunWithLimits executes a program with resource limits and separate output streams.
+func RunWithLimits(program module.NativeProgram, stdout, stderr io.Writer, limits Limits, programArgs ...string) error {
+	return runProgramWithLimits(program, stdout, stderr, limits, programArgs...)
+}

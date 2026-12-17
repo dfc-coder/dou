@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime/metrics"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dfc-coder/dou/internal/module"
 )
@@ -133,16 +135,16 @@ func (e *nativeEnv) assign(name string, value NativeValue) bool {
 	return false
 }
 
-func RunNative(program module.NativeProgram, stdout io.Writer, programArgs ...string) (runErr error) {
+func RunNative(program module.NativeProgram, stdout io.Writer, programArgs ...string) error {
+	return RunNativeWithLimits(program, stdout, Limits{}, programArgs...)
+}
+
+func RunNativeWithLimits(program module.NativeProgram, stdout io.Writer, limits Limits, programArgs ...string) (runErr error) {
 	if err := validateProgramArgs(programArgs); err != nil {
 		return err
 	}
 
-	r := nativeRuntime{
-		stdout:  stdout,
-		exports: make([]map[string]NativeValue, len(program.Modules)),
-		host:    newNativeHostRuntime(programArgs),
-	}
+	r := newNativeRuntime(stdout, nil, limits, program, programArgs)
 	defer func() {
 		r.host.finish(runErr != nil)
 	}()
@@ -184,13 +186,42 @@ func RunNative(program module.NativeProgram, stdout io.Writer, programArgs ...st
 	return r.runUntilIdle()
 }
 
+func newNativeRuntime(stdout, stderr io.Writer, limits Limits, program module.NativeProgram, programArgs []string) nativeRuntime {
+	if limits.MaxOutput > 0 {
+		stdout = &limitedWriter{writer: stdout, limit: limits.MaxOutput}
+	}
+	maxDepth := nativeMaxCallDepth
+	if limits.MaxStack > 0 {
+		maxDepth = limits.MaxStack
+	}
+	r := nativeRuntime{
+		stdout:       stdout,
+		stderr:       stderr,
+		maxCallDepth: maxDepth,
+		limits:       limits,
+		started:      time.Now(),
+		heapSample:   []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}},
+		exports:      make([]map[string]NativeValue, len(program.Modules)),
+		host:         newNativeHostRuntime(programArgs),
+	}
+	r.fuel = r.fuelPeriod()
+	return r
+}
+
 type nativeRuntime struct {
-	stdout     io.Writer
-	stderr     io.Writer
-	exports    []map[string]NativeValue
-	microtasks []func() error
-	promises   []*nativePromise
-	host       *nativeHostRuntime
+	stdout       io.Writer
+	stderr       io.Writer
+	exports      []map[string]NativeValue
+	callDepth    int
+	maxCallDepth int
+	limits       Limits
+	started      time.Time
+	lastHeapGC   time.Time
+	heapSample   []metrics.Sample
+	fuel         int32
+	microtasks   ring[func() error]
+	promises     []*nativePromise
+	host         *nativeHostRuntime
 }
 
 type nativeHandler struct {
@@ -219,667 +250,21 @@ func (f *nativeFrame) execute(code []module.NativeInstruction) (NativeValue, err
 	return f.resume()
 }
 
-func (f *nativeFrame) resume() (NativeValue, error) {
-	for f.ip < len(f.code) {
-		ins := f.code[f.ip]
-		f.ip++
+const nativeMaxCallDepth = 10000
 
-		switch ins.Op {
-		case module.NativePushNumber:
-			f.push(NativeValue{Kind: NativeNumber, Number: ins.Number})
-		case module.NativePushString:
-			f.push(NativeValue{Kind: NativeString, String: ins.Text})
-		case module.NativePushBoolean:
-			f.push(NativeValue{Kind: NativeBoolean, Boolean: ins.Bool})
-		case module.NativePushNull:
-			f.push(NativeValue{Kind: NativeNull})
-		case module.NativePushUndefined:
-			f.push(NativeValue{Kind: NativeUndefined})
-		case module.NativePushUninitialized:
-			f.push(NativeValue{Kind: nativeUninitializedKind})
-		case module.NativeLoadLocal:
-			if f.env != f.rootEnv {
-				value, ok := f.env.get(ins.Text)
-				if !ok {
-					value, ok = f.runtime.global(ins.Text)
-				}
-				if !ok {
-					err := nativeException{value: nativeErrorValue("ReferenceError", ins.Text+" is not defined")}
-					if f.routeException(err, &f.ip) {
-						continue
-					}
-					return NativeValue{}, err
-				}
-				if value.Kind == nativeUninitializedKind {
-					err := nativeException{value: nativeErrorValue("ReferenceError", "Cannot access '"+ins.Text+"' before initialization")}
-					if f.routeException(err, &f.ip) {
-						continue
-					}
-					return NativeValue{}, err
-				}
-				f.push(value)
-				continue
-			}
-			if ins.Count > 0 {
-				value, ok := f.env.getSlot(ins.Count - 1)
-				if !ok {
-					return NativeValue{}, fmt.Errorf("%s: native runtime: invalid lexical slot %d", f.path, ins.Count-1)
-				}
-				if value.Kind == nativeUninitializedKind {
-					err := nativeException{value: nativeErrorValue("ReferenceError", "Cannot access '"+ins.Text+"' before initialization")}
-					if f.routeException(err, &f.ip) {
-						continue
-					}
-					return NativeValue{}, err
-				}
-				f.push(value)
-				continue
-			}
-			value, ok := f.env.get(ins.Text)
-			if !ok {
-				value, ok = f.runtime.global(ins.Text)
-			}
-			if !ok {
-				err := nativeException{value: nativeErrorValue("ReferenceError", ins.Text+" is not defined")}
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			if value.Kind == nativeUninitializedKind {
-				err := nativeException{value: nativeErrorValue("ReferenceError", "Cannot access '"+ins.Text+"' before initialization")}
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			f.push(value)
-		case module.NativeStoreLocal, module.NativeStoreVar:
-			value, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			if ins.Op == module.NativeStoreVar {
-				if slot, ok := f.rootEnv.slotNames[ins.Text]; ok {
-					f.rootEnv.setSlot(slot, value)
-				} else {
-					f.rootEnv.set(ins.Text, value)
-				}
-				continue
-			}
-			if f.env != f.rootEnv {
-				f.env.set(ins.Text, value)
-				continue
-			}
-			if ins.Count > 0 {
-				if !f.env.setSlot(ins.Count-1, value) {
-					return NativeValue{}, fmt.Errorf("%s: native runtime: invalid lexical slot %d", f.path, ins.Count-1)
-				}
-				continue
-			}
-			f.env.set(ins.Text, value)
-		case module.NativeAssignLocal:
-			value, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			if current, ok := f.env.get(ins.Text); ok && current.Kind == nativeUninitializedKind {
-				err := nativeException{value: nativeErrorValue("ReferenceError", "Cannot access '"+ins.Text+"' before initialization")}
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			if isNativeConstBinding(f.env, ins.Text) {
-				err := nativeTypeError("Assignment to constant variable.")
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			if f.env != f.rootEnv {
-				if !f.env.assign(ins.Text, value) {
-					err := nativeException{value: nativeErrorValue("ReferenceError", ins.Text+" is not defined")}
-					if f.routeException(err, &f.ip) {
-						continue
-					}
-					return NativeValue{}, err
-				}
-				f.push(value)
-				continue
-			}
-			if ins.Count > 0 {
-				if !f.env.setSlot(ins.Count-1, value) {
-					return NativeValue{}, fmt.Errorf("%s: native runtime: invalid lexical slot %d", f.path, ins.Count-1)
-				}
-				f.push(value)
-				continue
-			}
-			if !f.env.assign(ins.Text, value) {
-				err := nativeException{value: nativeErrorValue("ReferenceError", ins.Text+" is not defined")}
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			f.push(value)
-		case module.NativeMakeArray:
-			if ins.Count < 0 || ins.Count > len(f.stack) {
-				return NativeValue{}, fmt.Errorf("%s: native runtime: invalid array element count", f.path)
-			}
-			elements := make([]NativeValue, ins.Count)
-			copy(elements, f.stack[len(f.stack)-ins.Count:])
-			f.stack = f.stack[:len(f.stack)-ins.Count]
-			f.push(NativeValue{Kind: NativeArrayValue, Array: &nativeArray{elements: elements}})
-		case module.NativeMakeObject:
-			if ins.Count < 0 || ins.Count*2 > len(f.stack) {
-				return NativeValue{}, fmt.Errorf("%s: native runtime: invalid object property count", f.path)
-			}
-			start := len(f.stack) - ins.Count*2
-			names := make([]string, ins.Count)
-			values := make([]NativeValue, ins.Count)
-			routedKeyException := false
-			for i := 0; i < ins.Count; i++ {
-				key := f.stack[start+i*2]
-				var keyErr error
-				names[i], keyErr = f.toPropertyKey(key)
-				if keyErr != nil {
-					if f.routeException(keyErr, &f.ip) {
-						routedKeyException = true
-						break
-					}
-					return NativeValue{}, keyErr
-				}
-				values[i] = f.stack[start+i*2+1]
-			}
-			if routedKeyException {
-				continue
-			}
-			f.stack = f.stack[:start]
-			object := newNativeObject(nil)
-			for i, name := range names {
-				kind := ""
-				if i < len(ins.Kinds) {
-					kind = ins.Kinds[i]
-				}
-				if kind == "get" || kind == "set" {
-					if object.properties == nil {
-						object.properties = &nativeObjectProperties{}
-					}
-					if object.properties.accessors == nil {
-						object.properties.accessors = make(map[string]nativeAccessor)
-					}
-					accessor := object.properties.accessors[name]
-					if kind == "get" {
-						accessor.getter = values[i]
-					} else {
-						accessor.setter = values[i]
-					}
-					object.properties.accessors[name] = accessor
-					if _, exists := object.get(name); !exists {
-						object.set(name, NativeValue{Kind: NativeUndefined})
-					}
-					continue
-				}
-				object.set(name, values[i])
-			}
-			f.push(NativeValue{Kind: NativeObjectValue, Object: object})
-		case module.NativeLoadProperty:
-			object, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			value, err := f.loadProperty(object, ins.Text)
-			if err != nil {
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			f.push(value)
-		case module.NativeStoreProperty:
-			value, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			object, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			if err := f.storeProperty(object, ins.Text, value); err != nil {
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			f.push(value)
-		case module.NativeLoadIndex:
-			index, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			object, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			value, err := f.loadIndex(object, index)
-			if err != nil {
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			f.push(value)
-		case module.NativeStoreIndex:
-			value, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			index, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			object, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			if err := f.storeIndex(object, index, value); err != nil {
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			f.push(value)
-		case module.NativeMakeFunction:
-			if ins.Index < 0 || ins.Index >= len(f.module.Functions) {
-				return NativeValue{}, fmt.Errorf("%s: native runtime: invalid function index %d", f.path, ins.Index)
-			}
-			fn := &f.module.Functions[ins.Index]
-			code := fn.Code
-			f.push(NativeValue{Kind: NativeFunctionValue, Function: &nativeFunction{
-				lexicalThis: fn.LexicalThis, name: fn.Name, path: f.path, params: fn.Params, code: code, module: f.module, closure: f.env,
-				layout: newNativeSlotLayout(fn.Params, code),
-			}})
-		case module.NativeMakeClass:
-			if ins.Index < 0 || ins.Index >= len(f.module.Classes) {
-				return NativeValue{}, fmt.Errorf("%s: native runtime: invalid class index %d", f.path, ins.Index)
-			}
-			class := f.module.Classes[ins.Index]
-			entries := make(map[string]NativeValue, len(class.StaticMethods))
-			for _, method := range class.StaticMethods {
-				if method.Function < 0 || method.Function >= len(f.module.Functions) {
-					return NativeValue{}, fmt.Errorf("%s: native runtime: invalid method function index %d", f.path, method.Function)
-				}
-				fn := &f.module.Functions[method.Function]
-				code := fn.Code
-				entries[method.Name] = NativeValue{Kind: NativeFunctionValue, Function: &nativeFunction{
-					lexicalThis: fn.LexicalThis, name: fn.Name, path: f.path, params: fn.Params, code: code, module: f.module, closure: f.env,
-					layout: newNativeSlotLayout(fn.Params, code),
-				}}
-			}
-			f.push(nativeObjectValue(entries))
-		case module.NativeCall, module.NativeCallMethod:
-			callee, args, err := f.popCall(ins.Count)
-			if err != nil {
-				return NativeValue{}, err
-			}
-			if callee.Kind == NativeBuiltinValue && callee.Builtin != nil && callee.Builtin.name == nativeAwaitBuiltinName {
-				if len(args) != 1 {
-					err := nativeTypeError("await requires one value")
-					if f.routeException(err, &f.ip) {
-						continue
-					}
-					return NativeValue{}, err
-				}
-				if err := f.suspendAwait(args[0]); err != nil {
-					if errors.Is(err, errNativeSuspended) {
-						return NativeValue{Kind: NativeUndefined}, err
-					}
-					if f.routeException(err, &f.ip) {
-						continue
-					}
-					return NativeValue{}, err
-				}
-				continue
-			}
-			receiver := NativeValue{}
-			if ins.Op == module.NativeCallMethod {
-				receiver, err = f.pop()
-				if err != nil {
-					return NativeValue{}, err
-				}
-			}
-			result, err := f.callWithThis(callee, args, receiver)
-			if err != nil {
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			f.push(result)
-		case module.NativeConstruct:
-			callee, args, err := f.popCall(ins.Count)
-			if err != nil {
-				return NativeValue{}, err
-			}
-			result, err := f.construct(callee, args)
-			if err != nil {
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			f.push(result)
-		case module.NativeAdd, module.NativeSubtract, module.NativeMultiply, module.NativeDivide:
-			right, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			left, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			value, err := f.binary(ins.Op, left, right)
-			if err != nil {
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, fmt.Errorf("%s: %w", f.path, err)
-			}
-			f.push(value)
-		case module.NativeStrictEqual, module.NativeStrictNotEqual:
-			right, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			left, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			equal := nativeStrictEqual(left, right)
-			if ins.Op == module.NativeStrictNotEqual {
-				equal = !equal
-			}
-			f.push(NativeValue{Kind: NativeBoolean, Boolean: equal})
-		case module.NativeInstanceOf:
-			right, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			left, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			result, err := nativeInstanceOf(left, right)
-			if err != nil {
-				return NativeValue{}, fmt.Errorf("%s: %w", f.path, err)
-			}
-			f.push(NativeValue{Kind: NativeBoolean, Boolean: result})
-		case module.NativeTypeOfName:
-			value, ok := f.env.get(ins.Text)
-			if !ok {
-				value, _ = f.runtime.global(ins.Text)
-			}
-			if value.Kind == nativeUninitializedKind {
-				err := nativeException{value: nativeErrorValue("ReferenceError", "Cannot access '"+ins.Text+"' before initialization")}
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			f.push(stringValue(nativeTypeOf(value)))
-		case module.NativeUpdateLocal:
-			value, ok := f.env.get(ins.Text)
-			if !ok || value.Kind == nativeUninitializedKind {
-				err := nativeException{value: nativeErrorValue("ReferenceError", "Cannot access '"+ins.Text+"' before initialization")}
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			if isNativeConstBinding(f.env, ins.Text) {
-				err := nativeTypeError("Assignment to constant variable.")
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			n, err := f.toNumber(value)
-			if err != nil {
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			updated := numberValue(n + ins.Number)
-			if !f.env.assign(ins.Text, updated) {
-				err := nativeException{value: nativeErrorValue("ReferenceError", ins.Text+" is not defined")}
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			if ins.Bool {
-				f.push(updated)
-			} else {
-				f.push(numberValue(n))
-			}
-		case module.NativeExtendedUnary:
-			value, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			if ins.Text == "++" || ins.Text == "--" {
-				n, err := f.toNumber(value)
-				if err != nil {
-					if f.routeException(err, &f.ip) {
-						continue
-					}
-					return NativeValue{}, err
-				}
-				if ins.Text == "++" {
-					n++
-				} else {
-					n--
-				}
-				f.push(numberValue(n))
-			} else if ins.Text == "+" {
-				n, err := f.toNumber(value)
-				if err != nil {
-					if f.routeException(err, &f.ip) {
-						continue
-					}
-					return NativeValue{}, err
-				}
-				f.push(numberValue(n))
-			} else {
-				n, err := f.toNumber(value)
-				if err != nil {
-					if f.routeException(err, &f.ip) {
-						continue
-					}
-					return NativeValue{}, err
-				}
-				f.push(numberValue(float64(^nativeInt32(numberValue(n)))))
-			}
-		case module.NativeExtendedBinary:
-			right, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			left, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			value, err := f.extendedBinary(ins.Text, left, right)
-			if err != nil {
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			f.push(value)
-		case module.NativeTemplateString:
-			value, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			s, err := f.toString(value)
-			if err != nil {
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			f.push(stringValue(s))
-		case module.NativeTypeOf:
-			value, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			f.push(NativeValue{Kind: NativeString, String: nativeTypeOf(value)})
-		case module.NativeNot:
-			value, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			f.push(NativeValue{Kind: NativeBoolean, Boolean: !nativeTruthy(value)})
-		case module.NativeNegate:
-			value, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			n, err := f.toNumber(value)
-			if err != nil {
-				if f.routeException(err, &f.ip) {
-					continue
-				}
-				return NativeValue{}, err
-			}
-			f.push(numberValue(-n))
-		case module.NativeConsoleLog:
-			if ins.Count < 0 || ins.Count > len(f.stack) {
-				return NativeValue{}, fmt.Errorf("%s: native runtime: invalid console argument count", f.path)
-			}
-			args := make([]string, ins.Count)
-			start := len(f.stack) - ins.Count
-			for i := 0; i < ins.Count; i++ {
-				value := f.stack[start+i]
-				if value.Kind == NativeNumber && value.Number == 0 && math.Signbit(value.Number) {
-					args[i] = "-0"
-				} else {
-					args[i] = nativeString(value)
-				}
-			}
-			f.stack = f.stack[:start]
-			if _, err := fmt.Fprintln(f.runtime.stdout, strings.Join(args, " ")); err != nil {
-				return NativeValue{}, fmt.Errorf("%s: console.log: %w", f.path, err)
-			}
-		case module.NativePop:
-			if _, err := f.pop(); err != nil {
-				return NativeValue{}, err
-			}
-		case module.NativeEnterScope:
-			scope := newNativeEnv(f.env)
-			scope.slotNames = make(map[string]int, len(ins.Names))
-			scope.slots = make([]NativeValue, len(ins.Names))
-			for i, name := range ins.Names {
-				scope.slotNames[name] = i
-				scope.slots[i] = NativeValue{Kind: nativeUninitializedKind}
-			}
-			for _, name := range ins.ConstNames {
-				if scope.constants == nil {
-					scope.constants = make(map[string]bool)
-				}
-				scope.constants[name] = true
-			}
-			f.env = scope
-		case module.NativeMarkConst:
-			if f.env.constants == nil {
-				f.env.constants = make(map[string]bool)
-			}
-			f.env.constants[ins.Text] = true
-		case module.NativeCloneScope:
-			if f.env == nil || f.env.parent == nil {
-				return NativeValue{}, fmt.Errorf("%s: native runtime: cannot clone root scope", f.path)
-			}
-			clone := newNativeEnv(f.env.parent)
-			clone.slotNames = f.env.slotNames
-			clone.slots = append([]NativeValue(nil), f.env.slots...)
-			if len(f.env.constants) != 0 {
-				clone.constants = make(map[string]bool, len(f.env.constants))
-				for name, constant := range f.env.constants {
-					clone.constants[name] = constant
-				}
-			}
-			if len(f.env.dynamic) != 0 {
-				clone.dynamic = make(map[string]NativeValue, len(f.env.dynamic))
-				for name, value := range f.env.dynamic {
-					clone.dynamic[name] = value
-				}
-			}
-			f.env = clone
-		case module.NativeLeaveScope:
-			if f.env == nil || f.env.parent == nil {
-				return NativeValue{}, fmt.Errorf("%s: native runtime: scope stack underflow", f.path)
-			}
-			f.env = f.env.parent
-		case module.NativeTryStart:
-			if ins.Index < 0 || ins.Index >= len(f.code) {
-				return NativeValue{}, fmt.Errorf("%s: native runtime: invalid catch target %d", f.path, ins.Index)
-			}
-			f.handlers = append(f.handlers, nativeHandler{catchIP: ins.Index, stackDepth: len(f.stack), env: f.env})
-		case module.NativeTryEnd:
-			if len(f.handlers) == 0 {
-				return NativeValue{}, fmt.Errorf("%s: native runtime: try stack underflow", f.path)
-			}
-			f.handlers = f.handlers[:len(f.handlers)-1]
-		case module.NativeJump:
-			if ins.Index < 0 || ins.Index > len(f.code) {
-				return NativeValue{}, fmt.Errorf("%s: native runtime: invalid jump target %d", f.path, ins.Index)
-			}
-			f.ip = ins.Index
-		case module.NativeBindCaught:
-			if f.pendingException == nil {
-				return NativeValue{}, fmt.Errorf("%s: native runtime: catch has no pending exception", f.path)
-			}
-			if ins.Count > 0 && f.env == f.rootEnv {
-				if !f.env.setSlot(ins.Count-1, *f.pendingException) {
-					return NativeValue{}, fmt.Errorf("%s: native runtime: invalid lexical slot %d", f.path, ins.Count-1)
-				}
-			} else {
-				f.env.set(ins.Text, *f.pendingException)
-			}
-			f.pendingException = nil
-		case module.NativeThrow:
-			value, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			if f.routeException(nativeException{value: value}, &f.ip) {
-				continue
-			}
-			return NativeValue{}, fmt.Errorf("%s: %w", f.path, nativeException{value: value})
-		case module.NativeReturnValue:
-			value, err := f.pop()
-			if err != nil {
-				return NativeValue{}, err
-			}
-			return value, nil
-		case module.NativeReturn:
-			return NativeValue{Kind: NativeUndefined}, nil
-		default:
-			handled, err := f.executePracticalInstruction(ins)
-			if err != nil {
-				return NativeValue{}, err
-			}
-			if handled {
-				continue
-			}
-			return NativeValue{}, fmt.Errorf("%s: native runtime: unknown opcode %d", f.path, ins.Op)
-		}
+func (f *nativeFrame) resume() (NativeValue, error) {
+	r := f.runtime
+	if err := r.tick(); err != nil {
+		return NativeValue{}, err
 	}
-	return NativeValue{Kind: NativeUndefined}, nil
+	r.callDepth++
+	if r.callDepth > r.maxCallDepth {
+		r.callDepth--
+		return NativeValue{}, nativeException{value: nativeErrorValue("RangeError", "Maximum call stack size exceeded")}
+	}
+	value, err := f.resumeLoop()
+	r.callDepth--
+	return value, err
 }
 
 func (f *nativeFrame) popCall(count int) (NativeValue, []NativeValue, error) {
@@ -982,6 +367,11 @@ func (f *nativeFrame) construct(callee NativeValue, args []NativeValue) (NativeV
 		return f.constructPromise(args)
 	}
 	if callee.Builtin.name == "Array" {
+		if len(args) == 1 && args[0].Kind == NativeNumber {
+			if err := f.runtime.checkArrayLength(args[0].Number); err != nil {
+				return NativeValue{}, err
+			}
+		}
 		return nativeConstructArray(args)
 	}
 	if value, handled, err := constructNativeWeb(callee, args); handled {
@@ -1017,6 +407,11 @@ func (f *nativeFrame) construct(callee NativeValue, args []NativeValue) (NativeV
 			"__boxedValue": {Kind: NativeNumber, Number: value},
 		}), nil
 	case "Uint8Array":
+		if len(args) > 0 && args[0].Kind == NativeNumber {
+			if err := f.runtime.checkArrayLength(args[0].Number); err != nil {
+				return NativeValue{}, nativeRangeError("Invalid typed array length")
+			}
+		}
 		return constructNativeUint8Array(args)
 	default:
 		return NativeValue{}, nativeTypeError("%s is not constructible", name)
@@ -1454,6 +849,11 @@ func (f *nativeFrame) storeProperty(value NativeValue, property string, assigned
 			return nativeRangeError("invalid or excessive array length")
 		}
 		i := int(n)
+		if i > len(value.Array.elements) {
+			if err := f.runtime.checkArrayLength(n); err != nil {
+				return err
+			}
+		}
 		if i < len(value.Array.elements) {
 			clear(value.Array.elements[i:])
 			value.Array.elements = value.Array.elements[:i]

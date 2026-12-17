@@ -11,7 +11,7 @@ import (
 // executePracticalInstruction contains the small execution primitives introduced
 // by the Practical TypeScript Core milestone. They are deliberately generic VM
 // operations rather than TypeScript-syntax-specific opcodes.
-func (f *nativeFrame) executePracticalInstruction(ins module.NativeInstruction) (bool, error) {
+func (f *nativeFrame) executePracticalInstruction(ins *module.NativeInstruction) (bool, error) {
 	switch ins.Op {
 	case module.NativeModulo:
 		right, err := f.pop()
@@ -62,6 +62,11 @@ func (f *nativeFrame) executePracticalInstruction(ins module.NativeInstruction) 
 		}
 		truthy := nativeTruthy(value)
 		if (ins.Op == module.NativeJumpIfTrue && truthy) || (ins.Op == module.NativeJumpIfFalse && !truthy) {
+			if ins.Index < f.ip {
+				if err := f.runtime.tick(); err != nil {
+					return true, err
+				}
+			}
 			f.ip = ins.Index
 		}
 		return true, nil

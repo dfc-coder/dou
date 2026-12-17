@@ -109,6 +109,12 @@ func (f *nativeFrame) callHTTPHostBuiltin(builtin *nativeBuiltin, args []NativeV
 	}
 }
 
+const (
+	nativeMaxPendingHostOps   = 1 << 16
+	nativeMaxHTTPServers      = 64
+	nativeMaxOutgoingRequests = 1024
+)
+
 func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error) {
 	url, err := nativeHostStringArg(args, 0, "dou.http.request", "url")
 	if err != nil {
@@ -123,6 +129,11 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 	}
 
 	host := f.runtime.host
+	if host.pendingOps >= nativeMaxPendingHostOps || host.outgoingRequests >= nativeMaxOutgoingRequests {
+		return NativeValue{}, nativeRangeError("Too many pending host operations")
+	}
+	host.pendingOps++
+	host.outgoingRequests++
 	state := host.state
 	promise := f.runtime.newPromise()
 	host.ref()
@@ -169,6 +180,8 @@ func (f *nativeFrame) nativeHTTPRequest(args []NativeValue) (NativeValue, error)
 
 		state.post(host, func() error {
 			defer host.unref()
+			host.pendingOps--
+			host.outgoingRequests--
 			if requestErr != nil {
 				f.runtime.rejectPromise(promise, nativeErrorValue("Error", fmt.Sprintf("dou.http.request %q: %v", url, requestErr)))
 				return nil
@@ -333,13 +346,17 @@ func (f *nativeFrame) nativeHTTPServe(args []NativeValue) (NativeValue, error) {
 		return NativeValue{}, fmt.Errorf("%s: native runtime: dou.http.serve without host runtime", f.path)
 	}
 
+	host := f.runtime.host
+	if len(host.httpServers) >= nativeMaxHTTPServers || host.pendingOps >= nativeMaxPendingHostOps {
+		return NativeValue{}, nativeRangeError("Too many host operations")
+	}
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return NativeValue{}, nativeHostError(fmt.Sprintf("dou.http.serve %q: %v", address, err))
 	}
 
-	host := f.runtime.host
 	state := host.state
+	host.pendingOps++
 	host.nextHTTPServerID++
 	id := host.nextHTTPServerID
 	serverState := &nativeHTTPServer{
@@ -372,6 +389,7 @@ func (f *nativeFrame) nativeHTTPServe(args []NativeValue) (NativeValue, error) {
 		close(serverState.done)
 		state.post(host, func() error {
 			delete(host.httpServers, id)
+			host.pendingOps--
 			host.unref()
 			if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 				return fmt.Errorf("dou.http.serve %q: %w", listener.Addr().String(), serveErr)

@@ -8,17 +8,16 @@ import (
 	"github.com/dfc-coder/dou/internal/module"
 )
 
-func runProgram(program module.NativeProgram, stdout, stderr io.Writer, programArgs ...string) (runErr error) {
+func runProgram(program module.NativeProgram, stdout, stderr io.Writer, programArgs ...string) error {
+	return runProgramWithLimits(program, stdout, stderr, Limits{}, programArgs...)
+}
+
+func runProgramWithLimits(program module.NativeProgram, stdout, stderr io.Writer, limits Limits, programArgs ...string) (runErr error) {
 	if err := validateProgramArgs(programArgs); err != nil {
 		return err
 	}
 
-	r := nativeRuntime{
-		stdout:  stdout,
-		stderr:  stderr,
-		exports: make([]map[string]NativeValue, len(program.Modules)),
-		host:    newNativeHostRuntime(programArgs),
-	}
+	r := newNativeRuntime(stdout, stderr, limits, program, programArgs)
 	defer func() {
 		r.host.finish(runErr != nil)
 	}()
@@ -107,30 +106,12 @@ func (r *nativeRuntime) waitForModuleCompletion(completion *nativePromise) error
 	}
 	completion.handled = true
 
-	for completion.state == nativePromisePending {
-		if err := r.drainMicrotasks(); err != nil {
-			return err
-		}
-		if completion.state != nativePromisePending {
-			break
-		}
+	if completion.state == nativePromisePending {
 		if r.host == nil {
 			return errors.New("native runtime: top-level await cannot make progress")
 		}
-
-		select {
-		case task := <-r.host.tasks:
-			if err := task(); err != nil {
-				return err
-			}
-		default:
-			if r.host.refs == 0 {
-				return errors.New("native runtime: top-level await cannot make progress")
-			}
-			task := <-r.host.tasks
-			if err := task(); err != nil {
-				return err
-			}
+		if err := r.runEventLoop(func() bool { return completion.state != nativePromisePending }, false); err != nil {
+			return err
 		}
 	}
 
