@@ -6,19 +6,7 @@ import (
 	"testing"
 )
 
-func TestBuildRejectsDefaultImportUntilLoweringSupportsIt(t *testing.T) {
-	dir := t.TempDir()
-	writeNativeFile(t, filepath.Join(dir, "value.ts"), `export const value = 42`)
-	entry := filepath.Join(dir, "main.ts")
-	writeNativeFile(t, entry, `import value from "./value.ts"; console.log(value)`)
-
-	_, err := Build(entry)
-	if err == nil {
-		t.Fatal("Build() error = nil, want current lowering-gap failure")
-	}
-}
-
-func TestBuildRejectsAbsoluteImportUntilLoweringSupportsIt(t *testing.T) {
+func TestBuildRejectsAbsoluteImport(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "value.ts")
 	writeNativeFile(t, target, `export const value = 42`)
@@ -27,19 +15,7 @@ func TestBuildRejectsAbsoluteImportUntilLoweringSupportsIt(t *testing.T) {
 
 	_, err := Build(entry)
 	if err == nil || !strings.Contains(err.Error(), "relative") {
-		t.Fatalf("Build() error = %v, want current absolute-import lowering gap", err)
-	}
-}
-
-func TestBuildRejectsDynamicImportUntilLoweringSupportsIt(t *testing.T) {
-	dir := t.TempDir()
-	writeNativeFile(t, filepath.Join(dir, "value.ts"), `export const value = 42`)
-	entry := filepath.Join(dir, "main.ts")
-	writeNativeFile(t, entry, `const promise = import("./value.ts"); console.log(promise)`)
-
-	_, err := Build(entry)
-	if err == nil {
-		t.Fatal("Build() error = nil, want current dynamic-import lowering gap")
+		t.Fatalf("Build() error = %v, want absolute import rejected by module policy", err)
 	}
 }
 

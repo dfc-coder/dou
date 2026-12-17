@@ -34,6 +34,10 @@ func runProgram(program module.NativeProgram, stdout io.Writer, programArgs ...s
 			if imp.Dependency < 0 || imp.Dependency >= i {
 				return fmt.Errorf("%s: native runtime: invalid import dependency %d", m.Path, imp.Dependency)
 			}
+			if imp.Imported == "*" {
+				env.set(imp.Local, nativeNamespaceObject(r.exports[imp.Dependency]))
+				continue
+			}
 			value, ok := r.exports[imp.Dependency][imp.Imported]
 			if !ok {
 				return fmt.Errorf("%s: native runtime: missing export %q", m.Path, imp.Imported)
@@ -57,6 +61,14 @@ func runProgram(program module.NativeProgram, stdout io.Writer, programArgs ...s
 	}
 
 	return r.runUntilIdle()
+}
+
+func nativeNamespaceObject(exports map[string]NativeValue) NativeValue {
+	entries := make(map[string]NativeValue, len(exports))
+	for name, value := range exports {
+		entries[name] = value
+	}
+	return nativeObjectValue(entries)
 }
 
 func (r *nativeRuntime) evaluateModule(m *module.NativeModule, env *nativeEnv) error {
@@ -104,9 +116,6 @@ func (r *nativeRuntime) waitForModuleCompletion(completion *nativePromise) error
 			return errors.New("native runtime: top-level await cannot make progress")
 		}
 
-		// Prefer work that is already queued. When the queue is empty, refs tells
-		// us whether a timer/I/O worker can still make progress. This mirrors the
-		// main runtime loop without the old pending-slice/wakeup machinery.
 		select {
 		case task := <-r.host.tasks:
 			if err := task(); err != nil {
