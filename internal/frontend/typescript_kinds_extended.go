@@ -8,7 +8,7 @@ const (
 	TypeScriptKindAsteriskEqualsToken           TypeScriptSyntaxKind = 66
 	TypeScriptKindSlashEqualsToken              TypeScriptSyntaxKind = 68
 	TypeScriptKindPercentEqualsToken            TypeScriptSyntaxKind = 69
-	TypeScriptKindBarBarEqualsToken             TypeScriptSyntaxKind = 76
-	TypeScriptKindAmpersandAmpersandEqualsToken TypeScriptSyntaxKind = 77
-	TypeScriptKindQuestionQuestionEqualsToken   TypeScriptSyntaxKind = 78
+	TypeScriptKindBarBarEqualsToken             TypeScriptSyntaxKind = 75
+	TypeScriptKindAmpersandAmpersandEqualsToken TypeScriptSyntaxKind = 76
+	TypeScriptKindQuestionQuestionEqualsToken   TypeScriptSyntaxKind = 77
 )
