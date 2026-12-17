@@ -2,3 +2,4 @@
 /.dou/
 /bench/results/*.json
 /bench/results/*.md
+/dist/

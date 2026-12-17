@@ -386,3 +386,24 @@ Dou runs TypeScript
 ```
 
 **One runtime. One way.**
+
+## Alpha distribution
+
+The package-alpha workflow builds a platform-specific archive containing the
+Dou binary, the pinned native frontend (`dou-tsc`), license materials and build
+provenance. Keep both binaries in the same directory; no Node.js installation
+or compiler environment variable is required for the packaged runtime.
+Explicit `DOU_TYPESCRIPT_COMPILER` overrides the colocated frontend.
+
+Build locally on a supported host with Go and Python 3:
+
+```sh
+python3 tools/package_alpha.py
+```
+
+Extract the archive and run `./dou run main.ts` (or `dou.exe run main.ts` on
+Windows). The two binaries are deliberately separate; this is not an embedded
+single-executable frontend. Release artifacts are candidates until their CI and
+platform smoke tests pass. See [compatibility](docs/COMPATIBILITY.md) and
+[benchmark methodology](bench/README.md). Dou source code is licensed under
+[MIT](LICENSE); bundled third-party software retains its own licenses.
