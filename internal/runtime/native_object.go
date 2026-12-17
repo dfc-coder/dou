@@ -25,6 +25,8 @@ type nativeShapeTransitionKey struct {
 }
 
 type nativeObject struct {
+	frozen bool
+	data   any
 	shape  *nativeShape
 	inline [nativeInlineObjectSlots]Value
 	out    []Value
@@ -152,6 +154,34 @@ func newNativeObject(entries map[string]NativeValue) *nativeObject {
 func newNativeObjectOrdered(names []string, values []NativeValue) *nativeObject {
 	if len(names) != len(values) {
 		panic("native runtime: object shape/value length mismatch")
+	}
+	// Duplicate literal keys keep their original insertion position and last value.
+	duplicate := false
+	if len(names) <= nativeInlineObjectSlots {
+		for i, name := range names {
+			for j := 0; j < i; j++ {
+				if names[j] == name {
+					duplicate = true
+					break
+				}
+			}
+		}
+	} else {
+		seen := make(map[string]bool, len(names))
+		for _, name := range names {
+			if seen[name] {
+				duplicate = true
+				break
+			}
+			seen[name] = true
+		}
+	}
+	if duplicate {
+		object := &nativeObject{shape: nativeShapeFor(nil)}
+		for i, name := range names {
+			object.set(name, values[i])
+		}
+		return object
 	}
 	object := &nativeObject{shape: nativeShapeFor(names)}
 	if len(values) > nativeInlineObjectSlots {

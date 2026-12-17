@@ -57,7 +57,9 @@ func ValidateTypeScriptProgram(entry string) error {
 		RootFiles: []string{entryPath},
 		CreateProgramOptions: createProgramOptions{
 			CompilerOptions: map[string]any{
-				"noLib": true,
+				"noLib":           true,
+				"allowJs":         true,
+				"moduleDetection": 3, // Force: every Dou entry is evaluated as an ES module.
 			},
 		},
 	}, &created); err != nil {

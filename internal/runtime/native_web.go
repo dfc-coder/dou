@@ -1,12 +1,7 @@
 package runtime
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
-	"io"
 	"math"
-	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -96,17 +91,17 @@ func nativeTextDecoderOptions(args []NativeValue) (bool, bool, error) {
 	return fatal, ignoreBOM, nil
 }
 
-func callNativeWebBuiltin(builtin *nativeBuiltin, args []NativeValue) (NativeValue, bool, error) {
+func (f *nativeFrame) callNativeWebBuiltin(builtin *nativeBuiltin, args []NativeValue) (NativeValue, bool, error) {
 	if builtin == nil {
 		return NativeValue{}, false, nil
 	}
 
 	switch builtin.name {
 	case "JSON.parse":
-		value, err := nativeJSONParse(args)
+		value, err := f.nativeJSONParse(args)
 		return value, true, err
 	case "JSON.stringify":
-		value, err := nativeJSONStringify(args)
+		value, err := f.nativeJSONStringify(args)
 		return value, true, err
 	case "TextEncoder.encode":
 		value, err := nativeTextEncode(args)
@@ -134,197 +129,6 @@ func nativeWebProperty(value NativeValue, property string) (NativeValue, bool, e
 		return nativeBuiltinValue("String."+property, value), true, nil
 	default:
 		return NativeValue{}, false, nil
-	}
-}
-
-func nativeJSONParse(args []NativeValue) (NativeValue, error) {
-	text := "undefined"
-	if len(args) > 0 {
-		text = nativeString(args[0])
-	}
-
-	decoder := json.NewDecoder(strings.NewReader(text))
-	decoder.UseNumber()
-	var decoded any
-	if err := decoder.Decode(&decoded); err != nil {
-		return NativeValue{}, nativeSyntaxError(fmt.Sprintf("JSON.parse: %v", err))
-	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			return NativeValue{}, nativeSyntaxError("JSON.parse: unexpected trailing value")
-		}
-		return NativeValue{}, nativeSyntaxError(fmt.Sprintf("JSON.parse: %v", err))
-	}
-	return nativeValueFromJSON(decoded, 0)
-}
-
-func nativeValueFromJSON(value any, depth int) (NativeValue, error) {
-	if depth > nativeJSONMaxDepth {
-		return NativeValue{}, nativeRangeError("JSON.parse: maximum nesting depth exceeded")
-	}
-	switch value := value.(type) {
-	case nil:
-		return NativeValue{Kind: NativeNull}, nil
-	case bool:
-		return NativeValue{Kind: NativeBoolean, Boolean: value}, nil
-	case string:
-		return NativeValue{Kind: NativeString, String: value}, nil
-	case json.Number:
-		number, err := strconv.ParseFloat(string(value), 64)
-		if err != nil {
-			return NativeValue{}, nativeSyntaxError(fmt.Sprintf("JSON.parse: invalid number %q", value))
-		}
-		return NativeValue{Kind: NativeNumber, Number: number}, nil
-	case []any:
-		elements := make([]NativeValue, len(value))
-		for i, item := range value {
-			converted, err := nativeValueFromJSON(item, depth+1)
-			if err != nil {
-				return NativeValue{}, err
-			}
-			elements[i] = converted
-		}
-		return NativeValue{Kind: NativeArrayValue, Array: &nativeArray{elements: elements}}, nil
-	case map[string]any:
-		object := make(map[string]NativeValue, len(value))
-		for key, item := range value {
-			converted, err := nativeValueFromJSON(item, depth+1)
-			if err != nil {
-				return NativeValue{}, err
-			}
-			object[key] = converted
-		}
-		return nativeObjectValue(object), nil
-	default:
-		return NativeValue{}, nativeTypeError("JSON.parse: unsupported decoded value %T", value)
-	}
-}
-
-func nativeJSONStringify(args []NativeValue) (NativeValue, error) {
-	value := NativeValue{Kind: NativeUndefined}
-	if len(args) > 0 {
-		value = args[0]
-	}
-
-	seen := make(map[string]bool)
-	converted, include, err := nativeJSONValue(value, nativeJSONContextTopLevel, seen, 0)
-	if err != nil {
-		return NativeValue{}, err
-	}
-	if !include {
-		return NativeValue{Kind: NativeUndefined}, nil
-	}
-
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(converted); err != nil {
-		return NativeValue{}, nativeTypeError("JSON.stringify: %v", err)
-	}
-	encoded := strings.TrimSuffix(buffer.String(), "\n")
-	return NativeValue{Kind: NativeString, String: encoded}, nil
-}
-
-type nativeJSONContext uint8
-
-const (
-	nativeJSONContextTopLevel nativeJSONContext = iota
-	nativeJSONContextObject
-	nativeJSONContextArray
-)
-
-func nativeJSONValue(
-	value NativeValue,
-	context nativeJSONContext,
-	seen map[string]bool,
-	depth int,
-) (any, bool, error) {
-	if depth > nativeJSONMaxDepth {
-		return nil, false, nativeTypeError("JSON.stringify: maximum nesting depth exceeded")
-	}
-
-	switch value.Kind {
-	case NativeUndefined, NativeFunctionValue, NativeBuiltinValue:
-		if context == nativeJSONContextArray {
-			return nil, true, nil
-		}
-		return nil, false, nil
-	case NativeNull:
-		return nil, true, nil
-	case NativeBoolean:
-		return value.Boolean, true, nil
-	case NativeNumber:
-		if math.IsNaN(value.Number) || math.IsInf(value.Number, 0) {
-			return nil, true, nil
-		}
-		return value.Number, true, nil
-	case NativeString:
-		return value.String, true, nil
-	case NativeArrayValue:
-		if value.Array == nil {
-			return []any{}, true, nil
-		}
-		identity := fmt.Sprintf("array:%p", value.Array)
-		if seen[identity] {
-			return nil, false, nativeTypeError("JSON.stringify: circular structure")
-		}
-		seen[identity] = true
-		defer delete(seen, identity)
-
-		items := make([]any, len(value.Array.elements))
-		for i, item := range value.Array.elements {
-			converted, _, err := nativeJSONValue(item, nativeJSONContextArray, seen, depth+1)
-			if err != nil {
-				return nil, false, err
-			}
-			items[i] = converted
-		}
-		return items, true, nil
-	case NativeObjectValue:
-		if value.Object == nil {
-			return map[string]any{}, true, nil
-		}
-		identity := fmt.Sprintf("object:%p", value.Object)
-		if seen[identity] {
-			return nil, false, nativeTypeError("JSON.stringify: circular structure")
-		}
-		seen[identity] = true
-		defer delete(seen, identity)
-
-		object := make(map[string]any, value.Object.len())
-		var conversionErr error
-		value.Object.rangeValues(func(key string, item NativeValue) bool {
-			if strings.HasPrefix(key, "__") {
-				return true
-			}
-			converted, include, err := nativeJSONValue(item, nativeJSONContextObject, seen, depth+1)
-			if err != nil {
-				conversionErr = err
-				return false
-			}
-			if include {
-				object[key] = converted
-			}
-			return true
-		})
-		if conversionErr != nil {
-			return nil, false, conversionErr
-		}
-		return object, true, nil
-	case NativeUint8ArrayValue:
-		if value.Bytes == nil {
-			return map[string]any{}, true, nil
-		}
-		object := make(map[string]any, len(value.Bytes.data))
-		for i, item := range value.Bytes.data {
-			object[strconv.Itoa(i)] = float64(item)
-		}
-		return object, true, nil
-	case NativeErrorValue, NativePromiseValue:
-		return map[string]any{}, true, nil
-	default:
-		return nil, false, nativeTypeError("JSON.stringify: unsupported value kind %d", value.Kind)
 	}
 }
 
@@ -411,6 +215,11 @@ func nativeStringBuiltin(builtin *nativeBuiltin, args []NativeValue) (NativeValu
 		end := nativeSubstringIndex(nativeStringIndexArg(args, 1, nativeUTF16Length(text)), nativeUTF16Length(text))
 		return NativeValue{Kind: NativeBoolean, Boolean: nativeStringEndsAt(text, search, end)}, nil
 	case "String.split":
+		if v := arg(args, 0); v.Kind == NativeObjectValue && v.Object != nil {
+			if _, ok := v.Object.data.(*nativeRegExp); ok {
+				return NativeValue{}, nativeTypeError("RegExp separators are not yet supported by String.split")
+			}
+		}
 		return nativeStringSplit(text, args)
 	default:
 		return NativeValue{}, nativeTypeError("unsupported string builtin %s", builtin.name)

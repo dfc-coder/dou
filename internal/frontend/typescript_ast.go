@@ -125,7 +125,7 @@ func LoadTypeScriptSourceFile(entry string) (*TypeScriptSourceFile, error) {
 	if err := client.call("createProgram", createProgramParams{
 		RootFiles: []string{entryPath},
 		CreateProgramOptions: createProgramOptions{
-			CompilerOptions: map[string]any{"noLib": true},
+			CompilerOptions: map[string]any{"noLib": true, "allowJs": true, "moduleDetection": 3},
 		},
 	}, &created); err != nil {
 		return nil, fmt.Errorf("typescript frontend: create program: %w", err)

@@ -9,3 +9,8 @@ type ExportAliasDecl struct {
 }
 
 func (ExportAliasDecl) isStatement() {}
+
+// ExportStarDecl links all non-default exports of a dependency.
+type ExportStarDecl struct{ Path string }
+
+func (ExportStarDecl) isStatement() {}

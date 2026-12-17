@@ -57,6 +57,10 @@ const (
 	NativeThrow
 	NativeReturnValue
 	NativeReturn
+	NativeCallMethod
+	NativeTypeOfName
+	NativeExtendedBinary
+	NativeExtendedUnary
 )
 
 type NativeInstruction struct {
@@ -69,9 +73,10 @@ type NativeInstruction struct {
 }
 
 type NativeFunction struct {
-	Name   string
-	Params []string
-	Code   []NativeInstruction
+	LexicalThis bool
+	Name        string
+	Params      []string
+	Code        []NativeInstruction
 }
 
 type NativeClassMethod struct {
@@ -187,6 +192,7 @@ type nativeSourceModule struct {
 	dependencies []string
 	imports      []nativeImportRef
 	exports      map[string]struct{}
+	stars        []string
 }
 
 type nativeBuilder struct {
@@ -362,8 +368,9 @@ func compileNativeModule(filename string, parsed frontend.NativeProgram, depende
 }
 
 type nativeLoopContext struct {
-	breaks    []int
-	continues []int
+	cleanupDepth int
+	breaks       []int
+	continues    []int
 }
 
 type nativeCompiler struct {
@@ -372,6 +379,7 @@ type nativeCompiler struct {
 	functions []NativeFunction
 	classes   []NativeClass
 	loops     []nativeLoopContext
+	cleanups  [][]frontend.Statement
 }
 
 func (c *nativeCompiler) emit(i NativeInstruction) { c.code = append(c.code, i) }
@@ -415,6 +423,14 @@ func (c *nativeCompiler) statement(stmt frontend.Statement) error {
 	case frontend.ReturnStmt:
 		if err := c.expression(s.Value); err != nil {
 			return err
+		}
+		if len(c.cleanups) > 0 {
+			name := fmt.Sprintf("__dou_return_%d", len(c.code))
+			c.emit(NativeInstruction{Op: NativeStoreLocal, Text: name})
+			if err := c.abruptCleanup(0); err != nil {
+				return err
+			}
+			c.emit(NativeInstruction{Op: NativeLoadLocal, Text: name})
 		}
 		c.emit(NativeInstruction{Op: NativeReturnValue})
 		return nil
@@ -481,7 +497,7 @@ func (c *nativeCompiler) whileStatement(stmt frontend.WhileStmt) error {
 	exitJump := len(c.code)
 	c.emit(NativeInstruction{Op: NativeJumpIfFalse})
 	loopIndex := len(c.loops)
-	c.loops = append(c.loops, nativeLoopContext{})
+	c.loops = append(c.loops, nativeLoopContext{cleanupDepth: len(c.cleanups)})
 	for _, nested := range stmt.Body {
 		if err := c.statement(nested); err != nil {
 			return err
@@ -512,7 +528,7 @@ func (c *nativeCompiler) forStatement(stmt frontend.ForStmt) error {
 		c.emit(NativeInstruction{Op: NativeJumpIfFalse})
 	}
 	loopIndex := len(c.loops)
-	c.loops = append(c.loops, nativeLoopContext{})
+	c.loops = append(c.loops, nativeLoopContext{cleanupDepth: len(c.cleanups)})
 	for _, nested := range stmt.Body {
 		if err := c.statement(nested); err != nil {
 			return err
@@ -544,6 +560,9 @@ func (c *nativeCompiler) loopJump(isBreak bool) error {
 		}
 		return fmt.Errorf("%s: %s outside loop", c.filename, kind)
 	}
+	if err := c.abruptCleanup(c.loops[len(c.loops)-1].cleanupDepth); err != nil {
+		return err
+	}
 	index := len(c.code)
 	c.emit(NativeInstruction{Op: NativeJump})
 	loop := &c.loops[len(c.loops)-1]
@@ -567,26 +586,84 @@ func (c *nativeCompiler) patchLoopContinues(loopIndex, target int) {
 	}
 }
 
+// Emit cleanup for each protected region crossed by return/break/continue.
+// Temporarily expose only outer handlers so abrupt completion from a finally
+// block overrides the original completion instead of running that block again.
+func (c *nativeCompiler) abruptCleanup(depth int) error {
+	saved := c.cleanups
+	defer func() { c.cleanups = saved }()
+	for i := len(saved) - 1; i >= depth; i-- {
+		c.emit(NativeInstruction{Op: NativeTryEnd})
+		c.cleanups = saved[:i:i]
+		for _, stmt := range saved[i] {
+			if err := c.statement(stmt); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
 func (c *nativeCompiler) tryCatch(stmt frontend.TryCatchStmt) error {
+	if stmt.HasFinally {
+		tryIndex := len(c.code)
+		c.emit(NativeInstruction{Op: NativeTryStart})
+		c.cleanups = append(c.cleanups, stmt.FinallyBody)
+		inner := stmt
+		inner.HasFinally = false
+		inner.FinallyBody = nil
+		if stmt.CatchName != "" {
+			if err := c.tryCatch(inner); err != nil {
+				return err
+			}
+		} else {
+			for _, nested := range stmt.TryBody {
+				if err := c.statement(nested); err != nil {
+					return err
+				}
+			}
+		}
+		c.cleanups = c.cleanups[:len(c.cleanups)-1]
+		c.emit(NativeInstruction{Op: NativeTryEnd})
+		for _, nested := range stmt.FinallyBody {
+			if err := c.statement(nested); err != nil {
+				return err
+			}
+		}
+		jump := len(c.code)
+		c.emit(NativeInstruction{Op: NativeJump})
+		c.code[tryIndex].Index = len(c.code)
+		name := fmt.Sprintf("__dou_finally_%d", tryIndex)
+		c.emit(NativeInstruction{Op: NativeBindCaught, Text: name})
+		for _, nested := range stmt.FinallyBody {
+			if err := c.statement(nested); err != nil {
+				return err
+			}
+		}
+		c.emit(NativeInstruction{Op: NativeLoadLocal, Text: name})
+		c.emit(NativeInstruction{Op: NativeThrow})
+		c.code[jump].Index = len(c.code)
+		return nil
+	}
 	tryIndex := len(c.code)
 	c.emit(NativeInstruction{Op: NativeTryStart})
+	c.cleanups = append(c.cleanups, nil)
 	for _, nested := range stmt.TryBody {
 		if err := c.statement(nested); err != nil {
 			return err
 		}
 	}
+	c.cleanups = c.cleanups[:len(c.cleanups)-1]
 	c.emit(NativeInstruction{Op: NativeTryEnd})
-	jumpIndex := len(c.code)
+	jump := len(c.code)
 	c.emit(NativeInstruction{Op: NativeJump})
-	catchIndex := len(c.code)
-	c.code[tryIndex].Index = catchIndex
+	c.code[tryIndex].Index = len(c.code)
 	c.emit(NativeInstruction{Op: NativeBindCaught, Text: stmt.CatchName})
 	for _, nested := range stmt.CatchBody {
 		if err := c.statement(nested); err != nil {
 			return err
 		}
 	}
-	c.code[jumpIndex].Index = len(c.code)
+	c.code[jump].Index = len(c.code)
 	return nil
 }
 
@@ -673,7 +750,13 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 		c.emit(NativeInstruction{Op: NativeMakeArray, Count: len(e.Elements)})
 	case frontend.ObjectLiteral:
 		for _, property := range e.Properties {
-			c.emit(NativeInstruction{Op: NativePushString, Text: property.Name})
+			if property.Key != nil {
+				if err := c.expression(property.Key); err != nil {
+					return err
+				}
+			} else {
+				c.emit(NativeInstruction{Op: NativePushString, Text: property.Name})
+			}
 			if err := c.expression(property.Value); err != nil {
 				return err
 			}
@@ -707,12 +790,23 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 			"===": NativeStrictEqual, "!==": NativeStrictNotEqual, "instanceof": NativeInstanceOf,
 		}[e.Op]
 		if !ok {
+			switch e.Op {
+			case "==", "!=", "**", "&", "|", "^", "<<", ">>", ">>>", "in":
+				c.emit(NativeInstruction{Op: NativeExtendedBinary, Text: e.Op})
+				return nil
+			}
 			return fmt.Errorf("%s: unsupported native binary operator %q", c.filename, e.Op)
 		}
 		c.emit(NativeInstruction{Op: op})
 	case frontend.ConditionalExpr:
 		return c.conditional(e)
 	case frontend.UnaryExpr:
+		if e.Op == "typeof" {
+			if id, ok := e.Value.(frontend.Identifier); ok {
+				c.emit(NativeInstruction{Op: NativeTypeOfName, Text: id.Name})
+				return nil
+			}
+		}
 		if err := c.expression(e.Value); err != nil {
 			return err
 		}
@@ -723,6 +817,8 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 			c.emit(NativeInstruction{Op: NativeNot})
 		case "-":
 			c.emit(NativeInstruction{Op: NativeNegate})
+		case "+", "~":
+			c.emit(NativeInstruction{Op: NativeExtendedUnary, Text: e.Op})
 		default:
 			return fmt.Errorf("%s: unsupported native unary operator %q", c.filename, e.Op)
 		}
@@ -744,15 +840,36 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 		}
 		c.emit(NativeInstruction{Op: NativeLoadIndex})
 	case frontend.CallExpr:
-		if err := c.expression(e.Callee); err != nil {
-			return err
+		op := NativeCall
+		switch callee := e.Callee.(type) {
+		case frontend.MemberExpr:
+			if err := c.expression(callee.Object); err != nil {
+				return err
+			}
+			c.emit(NativeInstruction{Op: NativeDup})
+			c.emit(NativeInstruction{Op: NativeLoadProperty, Text: callee.Property})
+			op = NativeCallMethod
+		case frontend.IndexExpr:
+			if err := c.expression(callee.Object); err != nil {
+				return err
+			}
+			c.emit(NativeInstruction{Op: NativeDup})
+			if err := c.expression(callee.Index); err != nil {
+				return err
+			}
+			c.emit(NativeInstruction{Op: NativeLoadIndex})
+			op = NativeCallMethod
+		default:
+			if err := c.expression(e.Callee); err != nil {
+				return err
+			}
 		}
 		for _, arg := range e.Args {
 			if err := c.expression(arg); err != nil {
 				return err
 			}
 		}
-		c.emit(NativeInstruction{Op: NativeCall, Count: len(e.Args)})
+		c.emit(NativeInstruction{Op: op, Count: len(e.Args)})
 	case frontend.NewExpr:
 		if err := c.expression(e.Callee); err != nil {
 			return err
@@ -765,6 +882,13 @@ func (c *nativeCompiler) expression(expr frontend.Expression) error {
 		c.emit(NativeInstruction{Op: NativeConstruct, Count: len(e.Args)})
 	case frontend.ArrowFunction:
 		index, err := c.addFunction("<arrow>", e.Params, e.Body)
+		if err != nil {
+			return err
+		}
+		c.functions[index].LexicalThis = true
+		c.emit(NativeInstruction{Op: NativeMakeFunction, Index: index})
+	case frontend.FunctionExpr:
+		index, err := c.addFunction("<function>", e.Params, e.Body)
 		if err != nil {
 			return err
 		}

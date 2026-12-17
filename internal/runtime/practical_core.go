@@ -22,10 +22,7 @@ func (f *nativeFrame) executePracticalInstruction(ins module.NativeInstruction) 
 		if err != nil {
 			return true, err
 		}
-		if left.Kind != NativeNumber || right.Kind != NativeNumber {
-			return true, fmt.Errorf("%s: native runtime: arithmetic operands must be numbers", f.path)
-		}
-		f.push(NativeValue{Kind: NativeNumber, Number: math.Mod(left.Number, right.Number)})
+		f.push(numberValue(math.Mod(nativeNumeric(left), nativeNumeric(right))))
 		return true, nil
 
 	case module.NativeLessThan,
@@ -72,19 +69,20 @@ func (f *nativeFrame) executePracticalInstruction(ins module.NativeInstruction) 
 }
 
 func nativeRelational(op module.NativeOp, left, right NativeValue) (bool, error) {
-	if left.Kind == NativeNumber && right.Kind == NativeNumber {
-		if math.IsNaN(left.Number) || math.IsNaN(right.Number) {
+	if left.Kind != NativeString || right.Kind != NativeString {
+		a, b := nativeNumeric(left), nativeNumeric(right)
+		if math.IsNaN(a) || math.IsNaN(b) {
 			return false, nil
 		}
 		switch op {
 		case module.NativeLessThan:
-			return left.Number < right.Number, nil
+			return a < b, nil
 		case module.NativeLessThanOrEqual:
-			return left.Number <= right.Number, nil
+			return a <= b, nil
 		case module.NativeGreaterThan:
-			return left.Number > right.Number, nil
+			return a > b, nil
 		case module.NativeGreaterThanOrEqual:
-			return left.Number >= right.Number, nil
+			return a >= b, nil
 		}
 	}
 	if left.Kind == NativeString && right.Kind == NativeString {
