@@ -48,6 +48,7 @@ P1   Practical Web Core                  DONE
 B0   Runtime Benchmark Baseline          DONE
 B2   Compact runtime architecture        ACTIVE
 M9   Runtime hardening                   IMPLEMENTED
+TS   Canonical + extended fixtures      PASSING
 ```
 
 The executable compatibility baseline lives in `internal/compatibility/typescript_test.go`. It distinguishes supported behavior from explicit compatibility gaps. Those gaps remain part of the TypeScript target and form a continuous backlog while capability work proceeds.
@@ -270,9 +271,9 @@ When the upstream Go API becomes directly embeddable, `internal/frontend` can sw
 
 ## Current compatibility baseline
 
-The official frontend parses the declared TypeScript language version. Dou's current runtime lowering still has explicit gaps, including representative cases such as default/namespace imports, destructuring, `switch`, optional chaining, nullish coalescing, spread/rest, instance-class semantics, runtime enums, export lists and dynamic import.
+The canonical executable inventory now passes all 22 representative fixtures, including default/namespace imports, destructuring, `switch`, optional chaining, nullish coalescing, spread/rest, instance-class methods, constructors, runtime enums, export lists and dynamic import. The extended contract adds four fixtures covering do-while, for-of, for-in and compound assignment.
 
-Those are measured implementation gaps, not permanent exclusions.
+This closes the original M9 inventory (9 supported, 13 explicit gaps). It does **not** establish full TypeScript or ECMAScript conformance: semantic edge cases, broader standard-library features and the module/host ecosystem remain implementation work.
 
 M6's `Uint8Array` implementation is the minimum standard byte-container behavior required for binary local I/O; broader TypedArray/ArrayBuffer behavior remains part of the TypeScript/ECMAScript compatibility backlog.
 

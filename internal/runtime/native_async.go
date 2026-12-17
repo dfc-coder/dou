@@ -187,6 +187,7 @@ func (f *nativeFrame) startAsyncFunction(function *nativeFunction, args []Native
 		}
 		env.set(name, value)
 	}
+	env.set("arguments", nativeArgumentsValue(args))
 	frame := &nativeFrame{
 		runtime:    f.runtime,
 		module:     function.module,

@@ -34,6 +34,9 @@ func TestECMAScriptDifferential(t *testing.T) {
 		{"loop control", `let n = 0; for (let i = 0; i < 6; i++) { if (i === 2) continue; if (i === 5) break; n = n + i } console.log(n)`},
 		{"exception", `try { throw new TypeError("boom") } catch (err) { console.log(err.name, err.message) }`},
 		{"promise", `console.log(await Promise.resolve(42))`},
+		{"nullish selection", `let n = 0; function hit() { n++; return 17 } console.log(null ?? hit(), 0 ?? hit(), n)`},
+		{"compound assignment lvalue", `let hits = 0; const box = {value: 2}; function get() { hits++; return box } get().value += 40; let n = 0; n ||= 3; n &&= 4; n ??= 9; console.log(box.value, hits, n)`},
+		{"extended loops", `let n = 0; for (const x of [2, 3]) { n += x } do { n++ } while (n < 7); console.log(n)`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

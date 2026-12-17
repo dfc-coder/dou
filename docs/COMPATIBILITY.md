@@ -5,23 +5,29 @@ semantics. A valid TypeScript program that Dou cannot lower or execute is an
 implementation gap, not an intentional language subset. Syntax acceptance is
 not a guarantee that execution or semantic type checking is complete.
 
-## Verified M9 baseline
+## Verified current inventory
 
-The canonical inventory is the executable
-[`internal/compatibility/typescript_test.go`](../internal/compatibility/typescript_test.go).
-M9 (399e608) validates 9 supported fixtures and 13 explicitly identified gaps.
-These are representative fixtures, not a percentage of TypeScript compliance.
+The executable inventories are
+[`internal/compatibility/typescript_test.go`](../internal/compatibility/typescript_test.go)
+and [`typescript_extended_test.go`](../internal/compatibility/typescript_extended_test.go).
+M9 (399e608) validated 9 supported fixtures and 13 gaps. The recovered
+TypeScript runtime (83aa8e6) passes all 22 canonical fixtures, with zero gaps
+in that inventory, plus four extended syntax fixtures.
 
-| Area | M9 baseline |
+| Area | Verified representative fixtures |
 | --- | --- |
-| Type-only advanced syntax; named import aliases | Supported fixtures |
-| Top-level await; closures; arrays; objects; templates | Supported fixtures |
-| Exceptions; if; while; classic for; short-circuit; conditional expressions | Supported fixtures |
-| Default and namespace imports; export lists; dynamic import | Explicit gaps |
-| Destructuring; spread; rest parameters | Explicit gaps |
-| Switch; optional chaining; nullish coalescing | Explicit gaps |
-| Instance class methods; constructors; runtime enums | Explicit gaps |
-| Full ECMAScript standard library; host/module ecosystem | Not established |
+| Type-only advanced syntax; named import aliases; default and namespace imports | Supported |
+| Top-level await; closures; arrays; objects; templates | Supported |
+| Exceptions; if; while; classic for; short-circuit; conditional expressions | Supported |
+| Export lists; dynamic import | Supported |
+| Destructuring; spread; rest parameters | Supported |
+| Switch; optional chaining; nullish coalescing | Supported |
+| Instance class methods; constructors; runtime enums | Supported |
+| Do-while; for-of; for-in; compound assignments | Supported |
+| Full ECMAScript standard library; host/module ecosystem; semantic edge cases | Not established |
+
+These are representative executable fixtures, not a coverage percentage or a
+claim of full language conformance.
 
 The incremental ECMAScript differential suite uses a separate Node.js reference
 process only during testing. No reference engine is part of Dou's runtime.
