@@ -3,6 +3,7 @@ package frontend
 import (
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // LowerCompleteTypeScriptSourceFile is the production completeness lowerer.
@@ -240,7 +241,7 @@ func (l *completeTypeScriptLowerer) lowerImport(node TypeScriptNode) (ImportDecl
 	if clause == nil {
 		return ImportDecl{Path: path}, true, nil
 	}
-	if l.base.hasImmediateKind(*clause, TypeScriptKindTypeKeyword) {
+	if clause.Data&0x01000000 != 0 { // pinned AST ImportClause isTypeOnly bit
 		return ImportDecl{}, false, nil
 	}
 	children, err = l.source.Children(clause.Index)
@@ -248,6 +249,7 @@ func (l *completeTypeScriptLowerer) lowerImport(node TypeScriptNode) (ImportDecl
 		return ImportDecl{}, false, err
 	}
 	specifiers := make([]ImportSpecifier, 0, 4)
+	typeOnly := false
 	for _, child := range children {
 		switch child.Kind {
 		case TypeScriptKindIdentifier:
@@ -282,7 +284,11 @@ func (l *completeTypeScriptLowerer) lowerImport(node TypeScriptNode) (ImportDecl
 				return ImportDecl{}, false, err
 			}
 			for _, item := range items {
-				if item.Kind != TypeScriptKindImportSpecifier || l.base.hasImmediateKind(item, TypeScriptKindTypeKeyword) {
+				if item.Kind == TypeScriptKindImportSpecifier && item.Data&0x01000000 != 0 {
+					typeOnly = true
+					continue
+				}
+				if item.Kind != TypeScriptKindImportSpecifier {
 					continue
 				}
 				ids, err := l.base.directChildrenOfKind(item, TypeScriptKindIdentifier)
@@ -307,10 +313,16 @@ func (l *completeTypeScriptLowerer) lowerImport(node TypeScriptNode) (ImportDecl
 			}
 		}
 	}
+	if typeOnly && len(specifiers) == 0 {
+		return ImportDecl{}, false, nil
+	}
 	return ImportDecl{Path: path, Specifiers: specifiers}, true, nil
 }
 
 func (l *completeTypeScriptLowerer) lowerExportDeclaration(node TypeScriptNode) ([]Statement, error) {
+	if node.Data&0x01000000 != 0 {
+		return nil, nil
+	}
 	children, err := l.source.Children(node.Index)
 	if err != nil {
 		return nil, err
@@ -325,7 +337,28 @@ func (l *completeTypeScriptLowerer) lowerExportDeclaration(node TypeScriptNode) 
 		}
 	}
 	if named == nil {
-		return nil, l.base.gap(node, "export declaration")
+		if pathNode == nil {
+			return nil, l.base.gap(node, "export declaration")
+		}
+		path, err := l.source.StringValue(*pathNode)
+		if err != nil {
+			return nil, err
+		}
+		for _, child := range children {
+			if child.Kind == TypeScriptKindNamespaceExport {
+				id, ok, err := l.base.firstDirectChildOfKind(child, TypeScriptKindIdentifier)
+				if err != nil || !ok {
+					return nil, l.base.gap(child, "namespace export")
+				}
+				name, err := l.source.StringValue(id)
+				if err != nil {
+					return nil, err
+				}
+				local := l.tmp("reexport_namespace")
+				return []Statement{ImportDecl{Path: path, Specifiers: []ImportSpecifier{{Imported: "*", Local: local}}}, ExportAliasDecl{Local: local, Exported: name}}, nil
+			}
+		}
+		return []Statement{ExportStarDecl{Path: path}}, nil
 	}
 	list, err := l.base.lastDirectNodeList(*named)
 	if err != nil {
@@ -347,7 +380,7 @@ func (l *completeTypeScriptLowerer) lowerExportDeclaration(node TypeScriptNode) 
 	}
 	out := make([]Statement, 0, len(items)*2)
 	for _, item := range items {
-		if item.Kind != TypeScriptKindExportSpecifier || l.base.hasImmediateKind(item, TypeScriptKindTypeKeyword) {
+		if item.Kind != TypeScriptKindExportSpecifier || item.Data&0x01000000 != 0 {
 			continue
 		}
 		ids, err := l.base.directChildrenOfKind(item, TypeScriptKindIdentifier)
@@ -482,6 +515,7 @@ func (l *completeTypeScriptLowerer) destructure(pattern TypeScriptNode, source E
 		return nil, err
 	}
 	out := []Statement{}
+	excluded := []Expression{source}
 	position := 0
 	for _, item := range items {
 		if item.Kind == TypeScriptKindOmittedExpression {
@@ -492,7 +526,22 @@ func (l *completeTypeScriptLowerer) destructure(pattern TypeScriptNode, source E
 			return nil, l.base.gap(item, "binding element")
 		}
 		if l.base.hasImmediateKind(item, TypeScriptKindDotDotDotToken) {
-			return nil, l.base.gap(item, "binding rest element")
+			id, ok, err := l.base.firstDirectChildOfKind(item, TypeScriptKindIdentifier)
+			if err != nil || !ok {
+				return nil, l.base.gap(item, "rest binding name")
+			}
+			name, err := l.source.StringValue(id)
+			if err != nil {
+				return nil, err
+			}
+			var rest Expression
+			if pattern.Kind == TypeScriptKindArrayBindingPattern {
+				rest = CallExpr{Callee: MemberExpr{Object: source, Property: "slice"}, Args: []Expression{NumberLiteral{Value: float64(position)}}}
+			} else {
+				rest = CallExpr{Callee: Identifier{Name: "__dou_object_rest"}, Args: excluded}
+			}
+			out = append(out, VarDecl{Name: name, Value: rest, Exported: exported})
+			continue
 		}
 		children, err := l.source.Children(item.Index)
 		if err != nil {
@@ -501,7 +550,7 @@ func (l *completeTypeScriptLowerer) destructure(pattern TypeScriptNode, source E
 		var target *TypeScriptNode
 		ids := []TypeScriptNode{}
 		for i := range children {
-			if children[i].Kind == TypeScriptKindIdentifier {
+			if children[i].Kind == TypeScriptKindIdentifier && !(item.Data&8 != 0 && i == len(children)-1) {
 				ids = append(ids, children[i])
 			}
 			if children[i].Kind == TypeScriptKindObjectBindingPattern || children[i].Kind == TypeScriptKindArrayBindingPattern {
@@ -529,6 +578,7 @@ func (l *completeTypeScriptLowerer) destructure(pattern TypeScriptNode, source E
 				}
 				return nil, err
 			}
+			excluded = append(excluded, StringLiteral{Value: property})
 			selected = MemberExpr{Object: source, Property: property}
 		}
 		// Binding defaults use undefined, not nullish semantics.
@@ -536,7 +586,7 @@ func (l *completeTypeScriptLowerer) destructure(pattern TypeScriptNode, source E
 		if err != nil {
 			return nil, err
 		}
-		if hasInitializer {
+		if hasInitializer && item.Data&8 != 0 {
 			fallback, err := l.lowerExpression(initializer)
 			if err != nil {
 				return nil, err
@@ -571,6 +621,9 @@ func (l *completeTypeScriptLowerer) destructure(pattern TypeScriptNode, source E
 }
 
 func (l *completeTypeScriptLowerer) lowerFunction(node TypeScriptNode) (FunctionDecl, bool, error) {
+	if l.base.hasImmediateKind(node, TypeScriptKindAsteriskToken) {
+		return FunctionDecl{}, false, l.base.gap(node, "generator declaration")
+	}
 	nameNode, ok, err := l.base.firstDirectChildOfKind(node, TypeScriptKindIdentifier)
 	if err != nil || !ok {
 		if err == nil {
@@ -697,9 +750,9 @@ func (l *completeTypeScriptLowerer) restPrelude(name string, start int) []Statem
 		VarDecl{Name: name, Value: ArrayLiteral{}},
 		ForStmt{
 			Init:      []Statement{VarDecl{Name: i, Value: NumberLiteral{Value: float64(start)}}},
-			Condition: BinaryExpr{Op: "<", Left: Identifier{Name: i}, Right: MemberExpr{Object: Identifier{Name: "arguments"}, Property: "length"}},
+			Condition: BinaryExpr{Op: "<", Left: Identifier{Name: i}, Right: MemberExpr{Object: Identifier{Name: "__dou_arguments"}, Property: "length"}},
 			Post:      UpdateExpr{Target: Identifier{Name: i}, Delta: 1},
-			Body:      []Statement{ExprStmt{Expr: CallExpr{Callee: MemberExpr{Object: Identifier{Name: name}, Property: "push"}, Args: []Expression{IndexExpr{Object: Identifier{Name: "arguments"}, Index: Identifier{Name: i}}}}}},
+			Body:      []Statement{ExprStmt{Expr: CallExpr{Callee: MemberExpr{Object: Identifier{Name: name}, Property: "push"}, Args: []Expression{IndexExpr{Object: Identifier{Name: "__dou_arguments"}, Index: Identifier{Name: i}}}}}},
 		},
 	}
 }
@@ -712,6 +765,21 @@ func (l *completeTypeScriptLowerer) lowerClass(node TypeScriptNode) ([]Statement
 		}
 		return nil, err
 	}
+	lists, err := l.base.directChildrenOfKind(node, TypeScriptKindNodeList)
+	if err != nil {
+		return nil, err
+	}
+	for _, list := range lists {
+		members, err := l.source.Children(list.Index)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range members {
+			if m.Kind == TypeScriptKindHeritageClause && m.Data&0x01000000 == 0 {
+				return nil, l.base.gap(m, "class inheritance")
+			}
+		}
+	}
 	className, err := l.source.StringValue(nameNode)
 	if err != nil {
 		return nil, err
@@ -721,6 +789,7 @@ func (l *completeTypeScriptLowerer) lowerClass(node TypeScriptNode) ([]Statement
 		return nil, err
 	}
 	var constructor *TypeScriptNode
+	staticFields := []TypeScriptNode{}
 	instanceMethods := []TypeScriptNode{}
 	staticMethods := []TypeScriptNode{}
 	fields := []TypeScriptNode{}
@@ -744,6 +813,8 @@ func (l *completeTypeScriptLowerer) lowerClass(node TypeScriptNode) ([]Statement
 			case TypeScriptKindPropertyDeclaration:
 				if !l.base.hasImmediateKind(member, TypeScriptKindStaticKeyword) {
 					fields = append(fields, member)
+				} else {
+					staticFields = append(staticFields, member)
 				}
 			default:
 				return nil, l.base.gap(member, "class member")
@@ -782,40 +853,45 @@ func (l *completeTypeScriptLowerer) lowerClass(node TypeScriptNode) ([]Statement
 		instanceProps = append(instanceProps, ObjectProperty{Name: methodName, Value: fn})
 	}
 	factoryBody := []Statement{VarDecl{Name: instance, Value: ObjectLiteral{Properties: instanceProps}}}
+	factoryBody = append(factoryBody, ExprStmt{Expr: AssignmentExpr{Target: MemberExpr{Object: Identifier{Name: instance}, Property: "__dou_class"}, Value: Identifier{Name: className}}})
+
 	for _, field := range fields {
-		children, err := l.source.Children(field.Index)
+		key, value, err := l.lowerClassField(field, instance)
 		if err != nil {
 			return nil, err
-		}
-		var key string
-		for _, child := range children {
-			if child.Kind == TypeScriptKindIdentifier || child.Kind == TypeScriptKindStringLiteral || child.Kind == TypeScriptKindNumericLiteral {
-				key, err = l.base.propertyName(child)
-				break
-			}
-		}
-		if err != nil || key == "" {
-			if err == nil {
-				err = l.base.gap(field, "class field")
-			}
-			return nil, err
-		}
-		value := Expression(UndefinedLiteral{})
-		init, ok, err := l.lastExpressionChild(field)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			child := l.child(instance)
-			value, err = child.lowerExpression(init)
-			l.sync(child)
-			if err != nil {
-				return nil, err
-			}
 		}
 		factoryBody = append(factoryBody, ExprStmt{Expr: AssignmentExpr{Target: MemberExpr{Object: Identifier{Name: instance}, Property: key}, Value: value}})
 	}
 	factoryBody = append(factoryBody, factoryPrelude...)
+	if constructor != nil {
+		lists, err := l.base.directChildrenOfKind(*constructor, TypeScriptKindNodeList)
+		if err != nil {
+			return nil, err
+		}
+		for _, list := range lists {
+			params, err := l.source.Children(list.Index)
+			if err != nil {
+				return nil, err
+			}
+			for _, param := range params {
+				if param.Kind != TypeScriptKindParameter {
+					continue
+				}
+				if !l.base.hasImmediateKind(param, TypeScriptKindPrivateKeyword) && !l.base.hasImmediateKind(param, TypeScriptKindPublicKeyword) && !l.base.hasImmediateKind(param, TypeScriptKindProtectedKeyword) && !l.base.hasImmediateKind(param, TypeScriptKindReadonlyKeyword) {
+					continue
+				}
+				id, ok, err := l.base.firstDirectChildOfKind(param, TypeScriptKindIdentifier)
+				if err != nil || !ok {
+					return nil, l.base.gap(param, "parameter property")
+				}
+				key, err := l.source.StringValue(id)
+				if err != nil {
+					return nil, err
+				}
+				factoryBody = append(factoryBody, ExprStmt{Expr: AssignmentExpr{Target: MemberExpr{Object: Identifier{Name: instance}, Property: key}, Value: Identifier{Name: key}}})
+			}
+		}
+	}
 	factoryBody = append(factoryBody, constructorBody...)
 	factoryBody = append(factoryBody, ReturnStmt{Value: Identifier{Name: instance}})
 	classProps := []ObjectProperty{{Name: "__dou_construct", Value: ArrowFunction{Params: factoryParams, Body: factoryBody}}}
@@ -826,7 +902,47 @@ func (l *completeTypeScriptLowerer) lowerClass(node TypeScriptNode) ([]Statement
 		}
 		classProps = append(classProps, ObjectProperty{Name: methodName, Value: fn})
 	}
-	return []Statement{VarDecl{Name: className, Value: ObjectLiteral{Properties: classProps}, Exported: l.base.hasImmediateKind(node, TypeScriptKindExportKeyword)}}, nil
+	out := []Statement{VarDecl{Name: className, Value: ObjectLiteral{Properties: classProps}, Exported: l.base.hasImmediateKind(node, TypeScriptKindExportKeyword)}}
+	for _, field := range staticFields {
+		key, value, err := l.lowerClassField(field, className)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ExprStmt{Expr: AssignmentExpr{Target: MemberExpr{Object: Identifier{Name: className}, Property: key}, Value: value}})
+	}
+	return out, nil
+}
+
+func (l *completeTypeScriptLowerer) lowerClassField(field TypeScriptNode, thisName string) (string, Expression, error) {
+	children, err := l.source.Children(field.Index)
+	if err != nil {
+		return "", nil, err
+	}
+	var name TypeScriptNode
+	for _, child := range children {
+		if child.Kind == TypeScriptKindIdentifier || child.Kind == TypeScriptKindStringLiteral || child.Kind == TypeScriptKindNumericLiteral {
+			name = child
+			break
+		}
+	}
+	if name.Index == 0 {
+		return "", nil, l.base.gap(field, "class field")
+	}
+	key, err := l.base.propertyName(name)
+	if err != nil {
+		return "", nil, err
+	}
+	init, ok, err := l.lastExpressionChild(field)
+	if err != nil {
+		return "", nil, err
+	}
+	if !ok || init.Index == name.Index {
+		return key, UndefinedLiteral{}, nil
+	}
+	child := l.child(thisName)
+	value, err := child.lowerExpression(init)
+	l.sync(child)
+	return key, value, err
 }
 
 func (l *completeTypeScriptLowerer) lowerClassMethod(node TypeScriptNode, thisName string) (string, Expression, error) {
@@ -1197,25 +1313,35 @@ func (l *completeTypeScriptLowerer) lowerTry(node TypeScriptNode) (TryCatchStmt,
 	if err != nil {
 		return TryCatchStmt{}, err
 	}
-	var tryBlock, catchClause *TypeScriptNode
+	var tryBlock, catchClause, finallyBlock *TypeScriptNode
 	for i := range children {
 		switch children[i].Kind {
 		case TypeScriptKindBlock:
 			if tryBlock == nil {
 				tryBlock = &children[i]
 			} else {
-				return TryCatchStmt{}, l.base.gap(node, "finally block")
+				finallyBlock = &children[i]
 			}
 		case TypeScriptKindCatchClause:
 			catchClause = &children[i]
 		}
 	}
-	if tryBlock == nil || catchClause == nil {
+	if tryBlock == nil || (catchClause == nil && finallyBlock == nil) {
 		return TryCatchStmt{}, l.base.gap(node, "try without catch")
 	}
 	tryBody, err := l.lowerBlock(*tryBlock)
 	if err != nil {
 		return TryCatchStmt{}, err
+	}
+	var finallyBody []Statement
+	if finallyBlock != nil {
+		finallyBody, err = l.lowerBlock(*finallyBlock)
+		if err != nil {
+			return TryCatchStmt{}, err
+		}
+	}
+	if catchClause == nil {
+		return TryCatchStmt{TryBody: tryBody, FinallyBody: finallyBody, HasFinally: true}, nil
 	}
 	children, err = l.source.Children(catchClause.Index)
 	if err != nil {
@@ -1244,7 +1370,7 @@ func (l *completeTypeScriptLowerer) lowerTry(node TypeScriptNode) (TryCatchStmt,
 		return TryCatchStmt{}, l.base.gap(*catchClause, "catch block")
 	}
 	catchBody, err := l.lowerBlock(*block)
-	return TryCatchStmt{TryBody: tryBody, CatchName: name, CatchBody: catchBody}, err
+	return TryCatchStmt{TryBody: tryBody, CatchName: name, CatchBody: catchBody, FinallyBody: finallyBody, HasFinally: finallyBlock != nil}, err
 }
 
 func (l *completeTypeScriptLowerer) lowerExpression(node TypeScriptNode) (Expression, error) {
@@ -1288,6 +1414,36 @@ func (l *completeTypeScriptLowerer) lowerExpression(node TypeScriptNode) (Expres
 		return l.lowerNew(node)
 	case TypeScriptKindArrowFunction:
 		return l.lowerArrow(node)
+	case TypeScriptKindFunctionExpression:
+		return l.lowerFunctionExpression(node)
+	case TypeScriptKindRegularExpressionLiteral:
+		text, err := l.source.FullText(node)
+		if err != nil {
+			return nil, err
+		}
+		text = strings.TrimSpace(text)
+		last := strings.LastIndex(text, "/")
+		if last <= 0 {
+			return nil, l.base.gap(node, "regular expression literal")
+		}
+		return NewExpr{Callee: Identifier{Name: "RegExp"}, Args: []Expression{StringLiteral{Value: text[1:last]}, StringLiteral{Value: text[last+1:]}}}, nil
+	case TypeScriptKindDeleteExpression:
+		child, ok, err := l.firstExpressionChild(node)
+		if err != nil || !ok {
+			return nil, l.base.gap(node, "delete target")
+		}
+		value, err := l.lowerExpression(child)
+		if err != nil {
+			return nil, err
+		}
+		switch target := value.(type) {
+		case MemberExpr:
+			return CallExpr{Callee: Identifier{Name: "__dou_delete"}, Args: []Expression{target.Object, StringLiteral{Value: target.Property}}}, nil
+		case IndexExpr:
+			return CallExpr{Callee: Identifier{Name: "__dou_delete"}, Args: []Expression{target.Object, target.Index}}, nil
+		}
+		return nil, l.base.gap(node, "delete target")
+
 	case TypeScriptKindParenthesizedExpression, TypeScriptKindTypeAssertionExpression, TypeScriptKindAsExpression, TypeScriptKindNonNullExpression, TypeScriptKindSatisfiesExpression:
 		child, ok, err := l.firstExpressionChild(node)
 		if err != nil || !ok {
@@ -1324,6 +1480,35 @@ func (l *completeTypeScriptLowerer) lowerExpression(node TypeScriptNode) (Expres
 		// Existing unary/update lowering is safe because its operand is atomic in
 		// the current semantic core. Rich nested targets are handled by assignment
 		// lowering below.
+		if node.Kind == TypeScriptKindPrefixUnaryExpression {
+			child, ok, err := l.firstExpressionChild(node)
+			if err != nil || !ok {
+				return nil, l.base.gap(node, "prefix unary operand")
+			}
+			v, err := l.lowerExpression(child)
+			if err != nil {
+				return nil, err
+			}
+			text, err := l.source.FullText(node)
+			if err != nil {
+				return nil, err
+			}
+			text = strings.TrimSpace(text)
+			switch {
+			case strings.HasPrefix(text, "++"):
+				return UpdateExpr{Target: v, Delta: 1, Prefix: true}, nil
+			case strings.HasPrefix(text, "--"):
+				return UpdateExpr{Target: v, Delta: -1, Prefix: true}, nil
+			case strings.HasPrefix(text, "!"):
+				return UnaryExpr{Op: "!", Value: v}, nil
+			case strings.HasPrefix(text, "-"):
+				return UnaryExpr{Op: "-", Value: v}, nil
+			case strings.HasPrefix(text, "+"):
+				return UnaryExpr{Op: "+", Value: v}, nil
+			case strings.HasPrefix(text, "~"):
+				return UnaryExpr{Op: "~", Value: v}, nil
+			}
+		}
 		return l.base.lowerExpression(node)
 	default:
 		return l.base.lowerExpression(node)
@@ -1695,9 +1880,22 @@ func (l *completeTypeScriptLowerer) lowerObject(node TypeScriptNode) (Expression
 			if err != nil || len(children) < 2 {
 				return nil, l.base.gap(item, "object property")
 			}
-			name, err := l.base.propertyName(children[0])
-			if err != nil {
-				return nil, err
+			name := ""
+			var key Expression
+			if children[0].Kind == TypeScriptKindComputedPropertyName {
+				keyNode, ok, err := l.firstExpressionChild(children[0])
+				if err != nil || !ok {
+					return nil, l.base.gap(item, "computed property")
+				}
+				key, err = l.lowerExpression(keyNode)
+				if err != nil {
+					return nil, err
+				}
+			} else {
+				name, err = l.base.propertyName(children[0])
+				if err != nil {
+					return nil, err
+				}
 			}
 			init, ok, err := l.lastExpressionChild(item)
 			if err != nil || !ok {
@@ -1707,7 +1905,7 @@ func (l *completeTypeScriptLowerer) lowerObject(node TypeScriptNode) (Expression
 			if err != nil {
 				return nil, err
 			}
-			current = append(current, ObjectProperty{Name: name, Value: value})
+			current = append(current, ObjectProperty{Name: name, Key: key, Value: value})
 		case TypeScriptKindShorthandPropertyAssignment:
 			id, ok, err := l.base.firstDirectChildOfKind(item, TypeScriptKindIdentifier)
 			if err != nil || !ok {
@@ -1718,6 +1916,34 @@ func (l *completeTypeScriptLowerer) lowerObject(node TypeScriptNode) (Expression
 				return nil, err
 			}
 			current = append(current, ObjectProperty{Name: name, Value: Identifier{Name: name}})
+		case TypeScriptKindMethodDeclaration:
+			id, ok, err := l.base.firstDirectChildOfKind(item, TypeScriptKindIdentifier)
+			if err != nil || !ok {
+				return nil, l.base.gap(item, "object method name")
+			}
+			name, err := l.source.StringValue(id)
+			if err != nil {
+				return nil, err
+			}
+			child := l.child("")
+			params, prelude, err := child.lowerParameters(item)
+			if err != nil {
+				return nil, err
+			}
+			block, ok, err := l.base.firstDirectChildOfKind(item, TypeScriptKindBlock)
+			if err != nil || !ok {
+				return nil, l.base.gap(item, "object method body")
+			}
+			body, err := child.lowerBlock(block)
+			l.sync(child)
+			if err != nil {
+				return nil, err
+			}
+			body = append(prelude, body...)
+			if l.base.hasImmediateKind(item, TypeScriptKindAsyncKeyword) {
+				body = markNativeAsyncBody(body)
+			}
+			current = append(current, ObjectProperty{Name: name, Value: FunctionExpr{Params: params, Body: body}})
 		case TypeScriptKindSpreadAssignment:
 			flush()
 			child, ok, err := l.firstExpressionChild(item)
@@ -1742,6 +1968,41 @@ func (l *completeTypeScriptLowerer) lowerObject(node TypeScriptNode) (Expression
 	args := []Expression{ObjectLiteral{}}
 	args = append(args, segments...)
 	return CallExpr{Callee: MemberExpr{Object: Identifier{Name: "Object"}, Property: "assign"}, Args: args}, nil
+}
+
+func (l *completeTypeScriptLowerer) lowerFunctionExpression(node TypeScriptNode) (Expression, error) {
+	if l.base.hasImmediateKind(node, TypeScriptKindAsteriskToken) {
+		return nil, l.base.gap(node, "generator function")
+	}
+	child := l.child("")
+	params, prelude, err := child.lowerParameters(node)
+	if err != nil {
+		return nil, err
+	}
+	block, ok, err := l.base.firstDirectChildOfKind(node, TypeScriptKindBlock)
+	if err != nil || !ok {
+		return nil, l.base.gap(node, "function expression body")
+	}
+	body, err := child.lowerBlock(block)
+	l.sync(child)
+	if err != nil {
+		return nil, err
+	}
+	body = append(prelude, body...)
+	if l.base.hasImmediateKind(node, TypeScriptKindAsyncKeyword) {
+		body = markNativeAsyncBody(body)
+	}
+	fn := FunctionExpr{Params: params, Body: body}
+	if id, ok, err := l.base.firstDirectChildOfKind(node, TypeScriptKindIdentifier); err != nil {
+		return nil, err
+	} else if ok {
+		name, err := l.source.StringValue(id)
+		if err != nil {
+			return nil, err
+		}
+		return CallExpr{Callee: ArrowFunction{Body: []Statement{VarDecl{Name: name, Value: fn}, ReturnStmt{Value: Identifier{Name: name}}}}}, nil
+	}
+	return fn, nil
 }
 
 func (l *completeTypeScriptLowerer) lowerArrow(node TypeScriptNode) (Expression, error) {
@@ -1770,6 +2031,9 @@ func (l *completeTypeScriptLowerer) lowerArrow(node TypeScriptNode) (Expression,
 			found = true
 			break
 		}
+	}
+	if err != nil {
+		return nil, err
 	}
 	if !found {
 		return nil, l.base.gap(node, "arrow body")
@@ -1826,7 +2090,7 @@ func isCompleteRuntimeExpression(kind TypeScriptSyntaxKind) bool {
 		return true
 	}
 	switch kind {
-	case TypeScriptKindThisKeyword, TypeScriptKindSpreadElement:
+	case TypeScriptKindThisKeyword, TypeScriptKindSpreadElement, TypeScriptKindFunctionExpression, TypeScriptKindDeleteExpression, TypeScriptKindRegularExpressionLiteral:
 		return true
 	default:
 		return false

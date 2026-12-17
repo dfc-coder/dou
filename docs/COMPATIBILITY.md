@@ -26,6 +26,44 @@ in that inventory, plus four extended syntax fixtures.
 | Do-while; for-of; for-in; compound assignments | Supported |
 | Full ECMAScript standard library; host/module ecosystem; semantic edge cases | Not established |
 
+## M10 — native language and standard library
+
+M10 exercises the production AST/linker/runtime path with additional differential
+fixtures in `internal/compatibility/differential_test.go` and a multi-file
+TypeScript/installed-ESM integration fixture in `m10_typescript_test.go`.
+
+| Area | Implemented representative behavior |
+| --- | --- |
+| Array | push/pop/shift/unshift, map/filter/reduce/reduceRight, find/findIndex, some/every/forEach, includes/indexOf/lastIndexOf, slice/splice, concat/reverse/sort, flat/flatMap/fill/at, Array.from/of and construction |
+| String | trim, case conversion, charAt/charCodeAt, indexOf/lastIndexOf, repeat, concat, padding, literal and portable regex replacement, match/search |
+| Object and JSON | own keys/values/entries, hasOwn, freeze/isFrozen for ordinary objects and arrays, JSON parse reviver, stringify replacer and indentation |
+| Primitives and Math | Number/String/Boolean conversions, numeric parsing, numeric predicates, common Math functions and constants |
+| Language | function expressions and IIFE, receiver calls, class fields and parameter properties, try/finally normal and abrupt completion, type-only imports/re-exports, additional operators, computed literal keys and rest bindings |
+| Async | new Promise, thenable adoption, all/race/allSettled, finally, top-level await including IIFE, queueMicrotask, timeout/interval and cancellation |
+| Runtime built-ins | Map/Set with insertion-ordered entries and SameValueZero keys, Date ISO/numeric operations, RegExp portable RE2-compatible patterns, ArrayBuffer and shared Uint8Array views |
+| Modules | extensionless local files, local ES-module JavaScript, star and namespace re-exports, installed ESM package entry points and simple explicit exports |
+
+### Remaining limitations
+
+- Type annotations are erased; semantic type checking is not performed by
+  `dou run`. Use the TypeScript checker separately.
+- Generators, runtime namespaces, full lexical block/TDZ semantics, class
+  inheritance/private fields/accessors, BigInt and Symbol remain gaps. Sparse
+  array holes, prototypes, property descriptors and complete coercion/Unicode
+  behavior are not implemented. Do not infer conformance from accepted syntax.
+- RegExp uses Go's linear-time regex implementation: ECMAScript-specific
+  constructs such as backreferences/lookaround are rejected, and flags,
+  Unicode, matching offsets and replacement edge cases are not fully equivalent.
+  Date parsing is limited to supported ISO forms; no full locale formatting.
+- Collection iterators and for-of use materialized values, rather than the
+  complete live-iterator protocol. Timer ordering for equal deadlines, promise
+  edge cases and complete event-loop semantics remain to be conformed.
+- Package linking is static and local: no package installer, CommonJS,
+  Node built-ins/native addons, conditional export patterns, cyclic live
+  bindings or computed dynamic imports. No Node.js/browser runtime emulation.
+- Other typed arrays, Web APIs (including fetch/URL), networking adapters,
+  full filesystem APIs and dynamically compiled code are not claimed.
+
 These are representative executable fixtures, not a coverage percentage or a
 claim of full language conformance.
 

@@ -98,6 +98,25 @@ func (r *nativeRuntime) resolvePromise(promise *nativePromise, value NativeValue
 		return
 	}
 	if value.Kind != NativePromiseValue || value.Promise == nil {
+		if value.Kind == NativeObjectValue && value.Object != nil {
+			if then, ok := value.Object.get("then"); ok && nativeCallable(then) {
+				r.queueMicrotask(func() error {
+					resolve, reject, settled := r.promiseResolvers(promise)
+					frame := nativeFrame{runtime: r}
+					_, err := frame.callWithThis(then, []NativeValue{resolve, reject}, value)
+					if err != nil && !*settled {
+						if reason, ok := nativeRejectionFromError(err); ok {
+							*settled = true
+							r.rejectPromise(promise, reason)
+							return nil
+						}
+						return err
+					}
+					return nil
+				})
+				return
+			}
+		}
 		r.settlePromise(promise, nativePromiseFulfilled, value)
 		return
 	}
@@ -176,10 +195,13 @@ func isNativeAsyncFunction(function *nativeFunction) bool {
 		function.code[1].Op == module.NativePop
 }
 
-func (f *nativeFrame) startAsyncFunction(function *nativeFunction, args []NativeValue) (NativeValue, error) {
+func (f *nativeFrame) startAsyncFunction(function *nativeFunction, args []NativeValue, receiver NativeValue) (NativeValue, error) {
 	completion := f.runtime.newPromise()
 	env := newNativeEnv(function.closure)
 	env.applySlotLayout(function.layout)
+	if !function.lexicalThis {
+		env.set("this", receiver)
+	}
 	for i, name := range function.params {
 		value := NativeValue{Kind: NativeUndefined}
 		if i < len(args) {
@@ -187,7 +209,11 @@ func (f *nativeFrame) startAsyncFunction(function *nativeFunction, args []Native
 		}
 		env.set(name, value)
 	}
-	env.set("arguments", nativeArgumentsValue(args))
+	arguments := nativeArgumentsValue(args)
+	env.set("__dou_arguments", arguments)
+	if !function.lexicalThis {
+		env.set("arguments", arguments)
+	}
 	frame := &nativeFrame{
 		runtime:    f.runtime,
 		module:     function.module,
@@ -274,11 +300,20 @@ func (f *nativeFrame) callPromiseBuiltin(builtin *nativeBuiltin, args []NativeVa
 		promise := f.runtime.newPromise()
 		f.runtime.rejectPromise(promise, reason)
 		return nativePromiseValue(promise), true, nil
-	case "Promise.all":
-		if len(args) == 0 || args[0].Kind != NativeArrayValue || args[0].Array == nil {
-			return NativeValue{}, true, nativeTypeError("Promise.all requires an array in the native subset")
+	case "Promise.all", "Promise.race", "Promise.allSettled":
+		values, err := nativeIterableValues([]NativeValue{arg(args, 0)})
+		if err != nil {
+			promise := f.runtime.newPromise()
+			reason, ok := nativeRejectionFromError(err)
+			if !ok {
+				return NativeValue{}, true, err
+			}
+			f.runtime.rejectPromise(promise, reason)
+			return nativePromiseValue(promise), true, nil
 		}
-		return f.promiseAll(args[0]), true, nil
+		return f.promiseAggregate(values, builtin.name), true, nil
+	case "Promise.finally":
+		return f.promiseFinally(builtin.receiver, arg(args, 0)), true, nil
 	case "Promise.then":
 		return f.promiseThen(builtin.receiver, args, false)
 	case "Promise.catch":
@@ -346,38 +381,117 @@ func (f *nativeFrame) runPromiseHandler(
 	return nil
 }
 
-func (f *nativeFrame) promiseAll(array NativeValue) NativeValue {
+func (f *nativeFrame) promiseAggregate(array NativeValue, mode string) NativeValue {
 	out := f.runtime.newPromise()
-	elements := array.Array.elements
-	results := make([]NativeValue, len(elements))
-	if len(elements) == 0 {
-		f.runtime.resolvePromise(out, NativeValue{Kind: NativeArrayValue, Array: &nativeArray{elements: results}})
-		return nativePromiseValue(out)
+	results := make([]NativeValue, len(array.Array.elements))
+	remaining := len(results)
+	if remaining == 0 && mode != "Promise.race" {
+		f.runtime.resolvePromise(out, arrayValue(results))
 	}
-	remaining := len(elements)
-	for i, element := range elements {
-		index := i
-		promise := f.runtime.promiseFromValue(element)
-		f.runtime.observePromise(
-			promise,
-			func(value NativeValue) error {
-				if out.state != nativePromisePending {
-					return nil
-				}
-				results[index] = value
-				remaining--
-				if remaining == 0 {
-					f.runtime.resolvePromise(out, NativeValue{Kind: NativeArrayValue, Array: &nativeArray{elements: results}})
-				}
-				return nil
-			},
-			func(reason NativeValue) error {
-				f.runtime.rejectPromise(out, reason)
-				return nil
-			},
-		)
+	finish := func(i int, v NativeValue, rejected bool) error {
+		if out.state != nativePromisePending {
+			return nil
+		}
+		if mode == "Promise.race" {
+			if rejected {
+				f.runtime.rejectPromise(out, v)
+			} else {
+				f.runtime.resolvePromise(out, v)
+			}
+			return nil
+		}
+		if mode == "Promise.allSettled" {
+			names := []string{"status", "value"}
+			status := "fulfilled"
+			if rejected {
+				names[1] = "reason"
+				status = "rejected"
+			}
+			v = NativeValue{Kind: NativeObjectValue, Object: newNativeObjectOrdered(names, []NativeValue{stringValue(status), v})}
+		} else if rejected {
+			f.runtime.rejectPromise(out, v)
+			return nil
+		}
+		results[i] = v
+		remaining--
+		if remaining == 0 {
+			f.runtime.resolvePromise(out, arrayValue(results))
+		}
+		return nil
+	}
+	for i, v := range array.Array.elements {
+		i := i
+		f.runtime.observePromise(f.runtime.promiseFromValue(v), func(v NativeValue) error { return finish(i, v, false) }, func(v NativeValue) error { return finish(i, v, true) })
 	}
 	return nativePromiseValue(out)
+}
+
+func nativeClosureBuiltin(name string, invoke func([]NativeValue) (NativeValue, error)) NativeValue {
+	return NativeValue{Kind: NativeBuiltinValue, Builtin: &nativeBuiltin{name: name, invoke: invoke}}
+}
+func (r *nativeRuntime) promiseResolvers(p *nativePromise) (NativeValue, NativeValue, *bool) {
+	done := false
+	resolve := nativeClosureBuiltin("resolve", func(args []NativeValue) (NativeValue, error) {
+		if !done {
+			done = true
+			r.resolvePromise(p, arg(args, 0))
+		}
+		return NativeValue{}, nil
+	})
+	reject := nativeClosureBuiltin("reject", func(args []NativeValue) (NativeValue, error) {
+		if !done {
+			done = true
+			r.rejectPromise(p, arg(args, 0))
+		}
+		return NativeValue{}, nil
+	})
+	return resolve, reject, &done
+}
+func (f *nativeFrame) constructPromise(args []NativeValue) (NativeValue, error) {
+	executor := arg(args, 0)
+	if !nativeCallable(executor) {
+		return NativeValue{}, nativeTypeError("Promise executor must be callable")
+	}
+	p := f.runtime.newPromise()
+	resolve, reject, done := f.runtime.promiseResolvers(p)
+	_, err := f.call(executor, []NativeValue{resolve, reject})
+	if err != nil && !*done {
+		if reason, ok := nativeRejectionFromError(err); ok {
+			*done = true
+			f.runtime.rejectPromise(p, reason)
+		} else {
+			return NativeValue{}, err
+		}
+	}
+	return nativePromiseValue(p), nil
+}
+func (f *nativeFrame) promiseFinally(receiver, handler NativeValue) NativeValue {
+	next := f.runtime.newPromise()
+	finish := func(input NativeValue, rejected bool) error {
+		propagate := func() error {
+			if rejected {
+				f.runtime.rejectPromise(next, input)
+			} else {
+				f.runtime.resolvePromise(next, input)
+			}
+			return nil
+		}
+		if !nativeCallable(handler) {
+			return propagate()
+		}
+		res, err := f.call(handler, nil)
+		if err != nil {
+			if reason, ok := nativeRejectionFromError(err); ok {
+				f.runtime.rejectPromise(next, reason)
+				return nil
+			}
+			return err
+		}
+		f.runtime.observePromise(f.runtime.promiseFromValue(res), func(NativeValue) error { return propagate() }, func(reason NativeValue) error { f.runtime.rejectPromise(next, reason); return nil })
+		return nil
+	}
+	f.runtime.observePromise(receiver.Promise, func(v NativeValue) error { return finish(v, false) }, func(v NativeValue) error { return finish(v, true) })
+	return nativePromiseValue(next)
 }
 
 func nativeCallable(value NativeValue) bool {
@@ -393,6 +507,8 @@ func nativePromiseProperty(value NativeValue, property string) (NativeValue, boo
 		return nativeBuiltinValue("Promise.then", value), true
 	case "catch":
 		return nativeBuiltinValue("Promise.catch", value), true
+	case "finally":
+		return nativeBuiltinValue("Promise.finally", value), true
 	default:
 		return NativeValue{Kind: NativeUndefined}, true
 	}
@@ -403,7 +519,7 @@ func nativePromiseStaticProperty(value NativeValue, property string) (NativeValu
 		return NativeValue{}, false
 	}
 	switch property {
-	case "resolve", "reject", "all":
+	case "resolve", "reject", "all", "race", "allSettled":
 		return nativeBuiltinValue("Promise."+property, NativeValue{}), true
 	default:
 		return NativeValue{Kind: NativeUndefined}, true

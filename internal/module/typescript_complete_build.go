@@ -3,6 +3,7 @@ package module
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 
 	"github.com/dfc-coder/dou/internal/frontend"
 )
@@ -93,6 +94,35 @@ func (b *completeTypeScriptBuilder) visit(path string) error {
 			return err
 		}
 	}
+	// Expand star exports only after all dependencies are analyzed, retaining explicit
+	// local exports and excluding default. Reject ambiguous star bindings.
+	seen := map[string]string{}
+	for _, dep := range node.stars {
+		names := make([]string, 0, len(b.nodes[dep].exports))
+		for name := range b.nodes[dep].exports {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if name == "default" {
+				continue
+			}
+			if previous, ok := seen[name]; ok {
+				if previous != dep {
+					return fmt.Errorf("typescript module: ambiguous star export %q in %s", name, path)
+				}
+				continue
+			}
+			if _, ok := node.exports[name]; ok {
+				continue
+			}
+			seen[name] = dep
+			local := fmt.Sprintf("__dou_star_%d", len(node.imports))
+			node.imports = append(node.imports, nativeImportRef{path: dep, imported: name, local: local})
+			node.program.Statements = append(node.program.Statements, frontend.ExportAliasDecl{Local: local, Exported: name})
+			node.exports[name] = struct{}{}
+		}
+	}
 	b.stack = b.stack[:len(b.stack)-1]
 	b.states[path] = complete
 	b.order = append(b.order, path)
@@ -117,6 +147,16 @@ func analyzeCompleteTypeScript(path string) (*nativeSourceModule, error) {
 	aliases := []frontend.ExportAliasDecl{}
 	for _, stmt := range program.Statements {
 		switch s := stmt.(type) {
+		case frontend.ExportStarDecl:
+			dependency, err := resolve(path, s.Path)
+			if err != nil {
+				return nil, err
+			}
+			if _, ok := seenDependencies[dependency]; !ok {
+				seenDependencies[dependency] = struct{}{}
+				node.dependencies = append(node.dependencies, dependency)
+			}
+			node.stars = append(node.stars, dependency)
 		case frontend.ImportDecl:
 			dependency, err := resolve(path, s.Path)
 			if err != nil {
@@ -184,6 +224,9 @@ func compileCompleteNativeModule(filename string, parsed frontend.NativeProgram,
 	filtered := frontend.NativeProgram{Statements: make([]frontend.Statement, 0, len(parsed.Statements))}
 	aliases := []frontend.ExportAliasDecl{}
 	for _, stmt := range parsed.Statements {
+		if _, ok := stmt.(frontend.ExportStarDecl); ok {
+			continue
+		}
 		if alias, ok := stmt.(frontend.ExportAliasDecl); ok {
 			aliases = append(aliases, alias)
 			continue

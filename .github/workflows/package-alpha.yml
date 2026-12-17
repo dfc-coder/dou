@@ -6,7 +6,10 @@ on:
     paths:
       - '.github/workflows/package-alpha.yml'
       - 'tools/package_alpha.py'
-      - 'internal/frontend/typescript_api.go'
+      - 'internal/**'
+      - 'cmd/**'
+      - 'go.mod'
+      - 'types/**'
       - 'LICENSE'
   push:
     tags:

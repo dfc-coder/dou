@@ -101,9 +101,11 @@ type ThrowStmt struct{ Value Expression }
 func (ThrowStmt) isStatement() {}
 
 type TryCatchStmt struct {
-	TryBody   []Statement
-	CatchName string
-	CatchBody []Statement
+	TryBody     []Statement
+	CatchName   string
+	CatchBody   []Statement
+	FinallyBody []Statement
+	HasFinally  bool
 }
 
 func (TryCatchStmt) isStatement() {}
@@ -141,6 +143,7 @@ type ArrayLiteral struct{ Elements []Expression }
 func (ArrayLiteral) isExpression() {}
 
 type ObjectProperty struct {
+	Key   Expression
 	Name  string
 	Value Expression
 }
@@ -230,6 +233,13 @@ type ArrowFunction struct {
 }
 
 func (ArrowFunction) isExpression() {}
+
+type FunctionExpr struct {
+	Params []string
+	Body   []Statement
+}
+
+func (FunctionExpr) isExpression() {}
 
 const (
 	nativeAsyncMarker  = "__dou_async_function__"

@@ -66,6 +66,8 @@ type nativeHostRuntime struct {
 	state            *nativeHostRunState
 	dou              NativeValue
 	nextHTTPServerID int
+	nextTimerID      int
+	timers           map[int]*nativeTimer
 	httpServers      map[int]*nativeHTTPServer
 }
 
@@ -74,6 +76,7 @@ func newNativeHostRuntime(args []string) *nativeHostRuntime {
 		tasks:       make(chan nativeHostTask, nativeHostTaskQueueCapacity),
 		state:       newNativeHostRunState(),
 		httpServers: make(map[int]*nativeHTTPServer),
+		timers:      make(map[int]*nativeTimer),
 	}
 
 	argValues := make([]NativeValue, len(args))
@@ -111,14 +114,11 @@ func (h *nativeHostRuntime) unref() {
 	h.refs--
 }
 
-func (h *nativeHostRuntime) finish(failed bool) {
-	if failed {
-		h.state.close()
-		h.state.workers.Wait()
-		return
-	}
-	h.state.workers.Wait()
+func (h *nativeHostRuntime) finish(_ bool) {
+	// Successful execution has drained all referenced work. Closing the state
+	// first also releases workers whose timer was canceled while posting.
 	h.state.close()
+	h.state.workers.Wait()
 }
 
 func (r *nativeRuntime) global(name string) (NativeValue, bool) {
@@ -126,6 +126,8 @@ func (r *nativeRuntime) global(name string) (NativeValue, bool) {
 		switch name {
 		case "dou":
 			return r.host.dou, true
+		case "setTimeout", "clearTimeout", "setInterval", "clearInterval", "queueMicrotask":
+			return nativeBuiltinValue(name, NativeValue{}), true
 		case "NaN":
 			return NativeValue{Kind: NativeNumber, Number: math.NaN()}, true
 		case "Infinity":
@@ -180,7 +182,7 @@ func (f *nativeFrame) callHostBuiltin(builtin *nativeBuiltin, args []NativeValue
 	if builtin == nil {
 		return NativeValue{}, false, nil
 	}
-	if value, handled, err := callNativeWebBuiltin(builtin, args); handled {
+	if value, handled, err := f.callNativeWebBuiltin(builtin, args); handled {
 		return value, true, err
 	}
 	if value, handled, err := f.callHTTPHostBuiltin(builtin, args); handled {
@@ -188,6 +190,19 @@ func (f *nativeFrame) callHostBuiltin(builtin *nativeBuiltin, args []NativeValue
 	}
 
 	switch builtin.name {
+	case "setTimeout", "setInterval":
+		v, err := f.nativeStartTimer(args, builtin.name == "setInterval")
+		return v, true, err
+	case "clearTimeout", "clearInterval":
+		f.nativeClearTimer(nativeInteger(arg(args, 0)))
+		return NativeValue{}, true, nil
+	case "queueMicrotask":
+		callback := arg(args, 0)
+		if !nativeCallable(callback) {
+			return NativeValue{}, true, nativeTypeError("queueMicrotask requires a callback")
+		}
+		f.runtime.queueMicrotask(func() error { _, err := f.call(callback, nil); return err })
+		return NativeValue{}, true, nil
 	case "dou.sleep":
 		value, err := f.nativeSleep(args)
 		return value, true, err

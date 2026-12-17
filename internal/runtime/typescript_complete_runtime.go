@@ -23,6 +23,9 @@ func nativeObjectAssign(args []NativeValue) (NativeValue, error) {
 		return NativeValue{}, nativeTypeError("Object.assign target must be an object")
 	}
 	target := args[0]
+	if target.Object.frozen {
+		return NativeValue{}, nativeTypeError("cannot assign to frozen object")
+	}
 	for _, source := range args[1:] {
 		switch source.Kind {
 		case NativeUndefined, NativeNull:
@@ -32,7 +35,7 @@ func nativeObjectAssign(args []NativeValue) (NativeValue, error) {
 				continue
 			}
 			source.Object.rangeValues(func(name string, value NativeValue) bool {
-				if len(name) < 2 || name[:2] != "__" {
+				if !nativeInternalProperty(name) {
 					target.Object.set(name, value)
 				}
 				return true
@@ -67,6 +70,9 @@ func nativeIterableValues(args []NativeValue) (NativeValue, error) {
 		return NativeValue{}, nativeTypeError("internal values materializer requires one value")
 	}
 	value := args[0]
+	if items, ok := nativeCollectionIterable(value); ok {
+		return arrayValue(items), nil
+	}
 	var elements []NativeValue
 	switch value.Kind {
 	case NativeArrayValue:
@@ -100,7 +106,7 @@ func nativeEnumerableKeys(args []NativeValue) (NativeValue, error) {
 	case NativeObjectValue:
 		if value.Object != nil {
 			value.Object.rangeValues(func(name string, _ NativeValue) bool {
-				if len(name) < 2 || name[:2] != "__" {
+				if !nativeInternalProperty(name) {
 					keys = append(keys, NativeValue{Kind: NativeString, String: name})
 				}
 				return true
@@ -128,4 +134,36 @@ func nativeEnumerableKeys(args []NativeValue) (NativeValue, error) {
 		return NativeValue{}, nativeTypeError("cannot enumerate null or undefined")
 	}
 	return NativeValue{Kind: NativeArrayValue, Array: &nativeArray{elements: keys}}, nil
+}
+
+func nativeInternalProperty(name string) bool {
+	return name == "__dou_class" || name == "__dou_construct" || name == "__boxedType" || name == "__boxedValue" || name == "__webType"
+}
+func (f *nativeFrame) nativeObjectRest(args []NativeValue) (NativeValue, error) {
+	source := arg(args, 0)
+	keys, err := f.nativeObjectBuiltin("Object.keys", []NativeValue{source})
+	if err != nil {
+		return NativeValue{}, err
+	}
+	excluded := map[string]bool{}
+	for _, k := range args[1:] {
+		excluded[nativePropertyKey(k)] = true
+	}
+	out := nativeObjectValue(nil)
+	for _, key := range keys.Array.elements {
+		if excluded[key.String] {
+			continue
+		}
+		var v NativeValue
+		if source.Kind == NativeObjectValue {
+			v, _ = source.Object.get(key.String)
+		} else {
+			v, err = f.loadIndex(source, numberValue(nativeNumeric(key)))
+			if err != nil {
+				return NativeValue{}, err
+			}
+		}
+		out.Object.set(key.String, v)
+	}
+	return out, nil
 }

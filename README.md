@@ -275,9 +275,9 @@ The canonical executable inventory now passes all 22 representative fixtures, in
 
 This closes the original M9 inventory (9 supported, 13 explicit gaps). It does **not** establish full TypeScript or ECMAScript conformance: semantic edge cases, broader standard-library features and the module/host ecosystem remain implementation work.
 
-M6's `Uint8Array` implementation is the minimum standard byte-container behavior required for binary local I/O; broader TypedArray/ArrayBuffer behavior remains part of the TypeScript/ECMAScript compatibility backlog.
+M10 expands the native standard library and language correctness with array transforms/mutations, string operations, own-property enumeration, primitive conversions, Math, JSON options, classic function expressions, function receivers, constructor/field fixes, finally unwinding, additional operators, Promise constructors and aggregators, timers, Map/Set, Date, a portable RegExp subset, and ArrayBuffer/Uint8Array views. It also supports extensionless local imports, star re-exports, type-only imports and already-installed ESM packages with simple package.json entry points/exports.
 
-P1 implements the practical JSON, UTF-8 and String behavior required for ordinary APIs. Full standard-library edge semantics such as JSON reviver/replacer/spacing, exact observable property ordering, the complete String surface, RegExp split behavior, streaming TextDecoder and non-UTF-8 encodings remain compatibility work rather than intentional exclusions.
+The runtime remains single-engine native Go with Microsoft's official syntax frontend. These additions do not claim full ECMAScript or Node.js compatibility; see [the compatibility matrix](docs/COMPATIBILITY.md) for explicit limitations.
 
 Semantic type-check rejection is separate from syntax compatibility. Dou currently asks the official frontend for syntactic diagnostics; annotations do not automatically become runtime assertions.
 
@@ -299,7 +299,7 @@ dou
     └── serve(address, handler, options?): Server
 ```
 
-The practical standard runtime surface also includes `JSON`, UTF-8 `TextEncoder`/`TextDecoder`, and the P1 String methods declared in `types/dou.d.ts`.
+The standard runtime surface includes the M10 built-ins documented in the compatibility matrix, plus UTF-8 `TextEncoder`/`TextDecoder`. The Dou-specific host declarations are in `types/dou.d.ts`.
 
 ## Architecture invariants
 

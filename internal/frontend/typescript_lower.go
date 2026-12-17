@@ -1267,6 +1267,27 @@ func markNativeAsyncBody(body []Statement) []Statement {
 
 func typeScriptBinaryOperator(kind TypeScriptSyntaxKind) (string, bool) {
 	switch kind {
+	case TypeScriptKindEqualsEqualsToken:
+		return "==", true
+	case TypeScriptKindExclamationEqualsToken:
+		return "!=", true
+	case TypeScriptKindAsteriskAsteriskToken:
+		return "**", true
+	case TypeScriptKindLessThanLessThanToken:
+		return "<<", true
+	case TypeScriptKindGreaterThanGreaterThanToken:
+		return ">>", true
+	case TypeScriptKindGreaterThanGreaterThanGreaterThanToken:
+		return ">>>", true
+	case TypeScriptKindAmpersandToken:
+		return "&", true
+	case TypeScriptKindBarToken:
+		return "|", true
+	case TypeScriptKindCaretToken:
+		return "^", true
+	case TypeScriptKindInKeyword:
+		return "in", true
+
 	case TypeScriptKindPlusToken:
 		return "+", true
 	case TypeScriptKindMinusToken:

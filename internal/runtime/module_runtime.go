@@ -8,13 +8,14 @@ import (
 	"github.com/dfc-coder/dou/internal/module"
 )
 
-func runProgram(program module.NativeProgram, stdout io.Writer, programArgs ...string) (runErr error) {
+func runProgram(program module.NativeProgram, stdout, stderr io.Writer, programArgs ...string) (runErr error) {
 	if err := validateProgramArgs(programArgs); err != nil {
 		return err
 	}
 
 	r := nativeRuntime{
 		stdout:  stdout,
+		stderr:  stderr,
 		exports: make([]map[string]NativeValue, len(program.Modules)),
 		host:    newNativeHostRuntime(programArgs),
 	}
