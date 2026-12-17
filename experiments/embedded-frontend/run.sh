@@ -3,7 +3,12 @@ set -euo pipefail
 
 # Keep the production toolchain and dependency graph unchanged during research.
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-revision=141c86e9c45882a6a34fffd606e40758301844c1
+# An explicit candidate SHA is accepted only for research/CI; the default stays pinned.
+revision="${1:-141c86e9c45882a6a34fffd606e40758301844c1}"
+if [[ $# -gt 1 || ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+    printf 'usage: %s [40-character fork commit SHA]\n' "$0" >&2
+    exit 2
+fi
 module=github.com/microsoft/TypeScript/tsc
 fork=github.com/dfc-coder/TypeScript/tsc
 work="$(mktemp -d)"
@@ -18,6 +23,8 @@ cd "$work"
 go mod download -json "$fork@$revision" > "$work/module.json"
 compiler_version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["Version"])' "$work/module.json")"
 printf 'Fork: %s@%s (%s)\n' "$fork" "$compiler_version" "$revision"
+minimum_go="$(python3 -c 'import json,sys,pathlib,re; print(re.search(r"(?m)^go\s+(\S+)\s*$", pathlib.Path(json.load(open(sys.argv[1]))["GoMod"]).read_text()).group(1))' "$work/module.json")"
+printf 'Required Go version: %s\n' "$minimum_go"
 
 # Copy only the Go module sources needed by the proof.
 mkdir "$work/dou"
@@ -27,7 +34,7 @@ if [[ -f "$repo_root/go.sum" ]]; then
 fi
 cp -R "$repo_root/internal" "$repo_root/cmd" "$work/dou/"
 cd "$work/dou"
-go mod edit -go=1.26.0 -require="$module@$compiler_version" -replace="$module=$fork@$compiler_version"
+go mod edit -go="$minimum_go" -require="$module@$compiler_version" -replace="$module=$fork@$compiler_version"
 tags=embedded_frontend_spike,embedded_typescript
 go test -mod=mod -tags="$tags" -c -o "$work/frontend.test" ./internal/frontend
 go test -mod=mod -tags="$tags" -c -o "$work/compatibility.test" ./internal/compatibility
