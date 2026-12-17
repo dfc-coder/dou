@@ -82,6 +82,21 @@ TypeScript/installed-ESM integration fixture in `m10_typescript_test.go`.
 - Collection iterators and for-of use materialized values, rather than the
   complete live-iterator protocol. Promise edge cases and complete event-loop
   semantics remain to be conformed.
+- Known gaps found by differential review (identical before and after the
+  call-path optimization; not yet fixed):
+  - A TypeScript `this` parameter (`function f(this: T, a)`) is kept in the
+    parameter list, so the first argument lands in `this`.
+  - Immutability is not enforced for `const` bindings created by destructuring,
+    a class's own name inside its methods, or a named function expression's
+    name; `x += 1` on a function declaration is also accepted.
+  - `x++` on an undeclared name raises `ReferenceError: Cannot access ... before
+    initialization` instead of `x is not defined`, and `x++` on a `const` throws
+    before calling a user `valueOf`.
+  - Compound `&=` and `**=` hit a lowering gap; `**` can differ from V8 in the
+    last digit.
+  - Not supported: labeled statements, array-destructuring assignment,
+    `Function.prototype.call/apply/bind`, `new.target`, `super(...spread)`,
+    computed method names, `async` object-literal methods and `BigInt`.
 - Package linking is static and local: no package installer, CommonJS,
   Node built-ins/native addons, conditional export patterns, cyclic live
   bindings or computed dynamic imports. No Node.js/browser runtime emulation.
