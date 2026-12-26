@@ -302,7 +302,7 @@ When the upstream Go API becomes directly embeddable, `internal/frontend` can sw
 
 ## Current compatibility baseline
 
-The canonical executable inventory now passes all 22 representative fixtures, including default/namespace imports, destructuring, `switch`, optional chaining, nullish coalescing, spread/rest, instance-class methods, constructors, runtime enums, export lists and dynamic import. The extended contract adds four fixtures covering do-while, for-of, for-in and compound assignment.
+The canonical executable inventory now passes all 22 representative fixtures, including default/namespace imports, destructuring, `switch`, optional chaining, nullish coalescing, spread/rest, instance-class methods, constructors, runtime enums, export lists and dynamic import. The extended contract covers do-while, for-of, for-in, compound assignment and explicit type-only `this` parameters.
 
 This closes the original M9 inventory (9 supported, 13 explicit gaps). Lexical bindings now provide TDZ `ReferenceError`, real `const` immutability, and block-scoped `let`/`const`/`class`/`function`; classic `for (let ...)` closures capture per-iteration values. This does **not** establish full TypeScript or ECMAScript conformance: semantic edge cases, broader standard-library features and the module/host ecosystem remain implementation work.
 
@@ -407,7 +407,8 @@ P1     Practical Web Core                     DONE
 B0     Runtime Benchmark Baseline             DONE
 B2     compact runtime architecture           ACTIVE
 M9     runtime hardening                      IMPLEMENTED
-M10    Initial Public Runtime                 NEXT
+M10    Initial Public Runtime                 IMPLEMENTED (partial conformance)
+A0     Versioned alpha distribution           IN PROGRESS
 ```
 
 ## North star
@@ -428,7 +429,13 @@ provenance. Keep both binaries in the same directory; no Node.js installation
 or compiler environment variable is required for the packaged runtime.
 Explicit `DOU_TYPESCRIPT_COMPILER` overrides the colocated frontend.
 
-Build locally on a supported host with Go and Python 3:
+Download a versioned archive and its SHA-256 checksum from
+[GitHub Releases](https://github.com/dfc-coder/dou/releases) once a prerelease
+has been published. The release workflow packages Windows, Linux and macOS,
+smoke-tests each archive, reruns the runtime tests with the packaged compiler,
+and publishes only after all jobs pass. See [release instructions](docs/RELEASE.md).
+
+Build locally on a supported host with Go and Python 3.12 or newer:
 
 ```sh
 python3 tools/package_alpha.py
@@ -437,6 +444,6 @@ python3 tools/package_alpha.py
 Extract the archive and run `./dou run main.ts` (or `dou.exe run main.ts` on
 Windows). The two binaries are deliberately separate; this is not an embedded
 single-executable frontend. Release artifacts are candidates until their CI and
-platform smoke tests pass. See [compatibility](docs/COMPATIBILITY.md) and
+platform smoke tests pass. See [compatibility](docs/COMPATIBILITY.md), [conformance roadmap](docs/CONFORMANCE_ROADMAP.md) and
 [benchmark methodology](bench/README.md). Dou source code is licensed under
 [MIT](LICENSE); bundled third-party software retains its own licenses.

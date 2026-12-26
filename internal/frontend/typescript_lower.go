@@ -483,6 +483,9 @@ func (l *typeScriptRuntimeLowerer) lowerParameters(node TypeScriptNode) ([]strin
 		if err != nil {
 			return nil, err
 		}
+		if name == "this" {
+			continue
+		}
 		// Parameter initializers have runtime semantics not represented by the
 		// current Dou function model.
 		if initializer, ok, err := l.lastRuntimeExpressionChild(parameter); err != nil {

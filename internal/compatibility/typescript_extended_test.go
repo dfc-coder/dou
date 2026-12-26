@@ -36,6 +36,11 @@ func TestTypeScriptExtendedRuntimeContract(t *testing.T) {
 			want:   "ab\n",
 		},
 		{
+			name:   "explicit this parameter is erased",
+			source: `function add(this: { base: number }, n: number, ...rest: number[]) { return this.base + n + rest[0] }; const o = { base: 10, add }; console.log(o.add(2, 3))`,
+			want:   "15\n",
+		},
+		{
 			name:   "compound assignment",
 			source: `let x = 2; x += 3; x *= 4; let y: any = null; y ??= 7; let z = 0; z ||= 5; let q = 2; q &&= 8; const obj = { n: 1 }; obj.n += 41; console.log(x, y, z, q, obj.n)`,
 			want:   "20 7 5 8 42\n",

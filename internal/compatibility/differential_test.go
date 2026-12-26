@@ -38,6 +38,7 @@ func TestECMAScriptDifferential(t *testing.T) {
 		{"promise", `console.log(await Promise.resolve(42))`},
 		{"nullish selection", `let n = 0; function hit() { n++; return 17 } console.log(null ?? hit(), 0 ?? hit(), n)`},
 		{"compound assignment lvalue", `let hits = 0; const box = {value: 2}; function get() { hits++; return box } get().value += 40; let n = 0; n ||= 3; n &&= 4; n ??= 9; console.log(box.value, hits, n)`},
+		{"bitwise and exponentiation assignments", `let x=2; x**=3; x<<=1; x|=3; x&=18; x^=3; x>>=1; x>>>=1; const a=[2]; let i=0; a[i++] **= 3; console.log(x,a[0],i)`},
 		{"extended loops", `let n = 0; for (const x of [2, 3]) { n += x } do { n++ } while (n < 7); console.log(n)`},
 		{"M10 array transforms", `const a=[1,2,3]; console.log(a.map(x=>x*2).join(","),a.filter(x=>x>1).join(","),a.reduce((x,y)=>x+y,0),a.find(x=>x>1),a.some(x=>x===2),a.every(x=>x>0),a.includes(2),a.indexOf(3)); let n=0;a.forEach(x=>n+=x);console.log(n)`},
 		{"M10 array mutations", `const a=[3,1,2];a.sort((a,b)=>a-b);a.push(4);console.log(a.pop(),a.shift(),a.unshift(9),a.splice(1,1,8).join(),a.slice(1).join(),a.reverse().join(),a.concat([6]).join(),Array.from("ab").join(),new Array(1,2).join())`},
