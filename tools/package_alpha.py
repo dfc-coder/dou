@@ -43,7 +43,15 @@ def module_cache_path(cache: Path, module: str, version: str) -> Path:
     return cache / f"{escaped}@{version}"
 
 
+def release_version(value: str) -> str:
+    """Accept only an explicit alpha release tag or an unversioned build."""
+    if value and not re.fullmatch(r"v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)-alpha\.(?:0|[1-9]\d*)", value):
+        raise ValueError("Expected an alpha version tag, e.g. v0.1.0-alpha.1")
+    return value
+
+
 def package() -> None:
+    alpha_version = release_version(os.environ.get("DOU_RELEASE_VERSION", ""))
     env = dict(os.environ, CGO_ENABLED="0", GOTOOLCHAIN="auto")
     goenv = json.loads(go("env", "-json", "GOOS", "GOARCH", "GOEXE", "GOROOT", "GOMODCACHE", env=env))
     pin = re.search(
@@ -64,7 +72,10 @@ def package() -> None:
         dou = stage / f"dou{extension}"
         frontend = stage / f"dou-tsc{extension}"
 
-        go("build", "-trimpath", "-o", str(dou), "./cmd/dou", env=env)
+        build_flags = ["-trimpath"]
+        if alpha_version:
+            build_flags.extend(["-ldflags", f"-X main.version={alpha_version}"])
+        go("build", *build_flags, "-o", str(dou), "./cmd/dou", env=env)
         go("install", f"{COMPILER_MODULE}/cmd/tsc@{commit}", env=dict(env, GOBIN=str(stage)))
         (stage / f"tsc{extension}").rename(frontend)
 
@@ -77,8 +88,8 @@ def package() -> None:
         for line in frontend_info.splitlines():
             fields = line.strip().split()
             if len(fields) >= 3 and fields[0] in ("mod", "dep"):
-                module, version = fields[1:3]
-                source = module_cache_path(Path(goenv["GOMODCACHE"]), module, version)
+                module, dependency_version = fields[1:3]
+                source = module_cache_path(Path(goenv["GOMODCACHE"]), module, dependency_version)
                 copy_notices(source, notices / module)
 
         # The upstream repository-wide NOTICE is not in the nested Go module.
@@ -88,7 +99,7 @@ def package() -> None:
             notice.write_bytes(response.read())
 
         (stage / "BUILD-INFO.txt").write_text(
-            f"Frontend revision: {commit}\n\n"
+            f"Release version: {alpha_version or 'development'}\nFrontend revision: {commit}\n\n"
             + go("version", "-m", str(dou), env=env)
             + "\n\n"
             + frontend_info
@@ -96,20 +107,33 @@ def package() -> None:
             encoding="utf-8",
         )
 
+        # Smoke-test the extracted archive, not just the staging binaries.
+        archive_name = f"dou-{alpha_version}-{goenv['GOOS']}-{goenv['GOARCH']}" if alpha_version else name
+        archive = output / f"{archive_name}.tar.gz"
+        with tarfile.open(archive, "w:gz") as bundle:
+            bundle.add(stage, arcname=name)
+        extracted = Path(workspace) / "extracted"
+        with tarfile.open(archive, "r:gz") as bundle:
+            bundle.extractall(extracted, filter="data")
+        installed = extracted / name / dou.name
+
         # Prove the colocated frontend works without a compiler env override.
         smoke = Path(workspace) / "smoke.ts"
         smoke.write_text('console.log(await Promise.resolve(42))\n', encoding="utf-8")
         smoke_env = env.copy()
         smoke_env.pop("DOU_TYPESCRIPT_COMPILER", None)
+        if alpha_version:
+            reported = subprocess.check_output(
+                [str(installed), "--version"], env=smoke_env, text=True, timeout=60
+            ).strip()
+            if reported != f"dou version {alpha_version}":
+                raise RuntimeError(f"Packaged version mismatch: {reported!r}")
         result = subprocess.check_output(
-            [str(dou), "run", str(smoke)], env=smoke_env, text=True, timeout=60
+            [str(installed), "run", str(smoke)], env=smoke_env, text=True, timeout=60
         )
         if result.strip() != "42":
             raise RuntimeError(f"Packaged runtime smoke test failed: {result!r}")
 
-        archive = output / f"{name}.tar.gz"
-        with tarfile.open(archive, "w:gz") as bundle:
-            bundle.add(stage, arcname=name)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         (output / f"{archive.name}.sha256").write_text(
             f"{digest}  {archive.name}\n", encoding="ascii"

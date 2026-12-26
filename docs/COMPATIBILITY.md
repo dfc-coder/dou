@@ -26,6 +26,14 @@ in that inventory, plus four extended syntax fixtures.
 | Do-while; for-of; for-in; compound assignments | Supported |
 | Full ECMAScript standard library; host/module ecosystem; semantic edge cases | Not established |
 
+## Incremental conformance
+
+The extended TypeScript fixture tests that the explicit type-only `this`
+parameter does not consume an argument, including rest parameters. The
+ECMAScript differential suite tests arithmetic, bitwise and shift compound
+assignments, including single evaluation of a computed index. These tests
+cover representative behavior, not general TypeScript or ECMAScript conformance.
+
 ## M10 — native language and standard library
 
 M10 exercises the production AST/linker/runtime path with additional differential
@@ -84,16 +92,13 @@ TypeScript/installed-ESM integration fixture in `m10_typescript_test.go`.
   semantics remain to be conformed.
 - Known gaps found by differential review (identical before and after the
   call-path optimization; not yet fixed):
-  - A TypeScript `this` parameter (`function f(this: T, a)`) is kept in the
-    parameter list, so the first argument lands in `this`.
   - Immutability is not enforced for `const` bindings created by destructuring,
     a class's own name inside its methods, or a named function expression's
     name; `x += 1` on a function declaration is also accepted.
   - `x++` on an undeclared name raises `ReferenceError: Cannot access ... before
     initialization` instead of `x is not defined`, and `x++` on a `const` throws
     before calling a user `valueOf`.
-  - Compound `&=` and `**=` hit a lowering gap; `**` can differ from V8 in the
-    last digit.
+  - Floating-point exponentiation (`**`) can differ from V8 in the last digit.
   - Not supported: labeled statements, array-destructuring assignment,
     `Function.prototype.call/apply/bind`, `new.target`, `super(...spread)`,
     computed method names, `async` object-literal methods and `BigInt`.

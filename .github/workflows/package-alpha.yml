@@ -2,10 +2,17 @@ name: package-alpha
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Alpha version to publish from main (empty = package only)'
+        required: false
+        default: ''
+        type: string
   pull_request:
     paths:
       - '.github/workflows/package-alpha.yml'
       - 'tools/package_alpha.py'
+      - 'tools/test_package_alpha.py'
       - 'internal/**'
       - 'cmd/**'
       - 'go.mod'
@@ -13,10 +20,14 @@ on:
       - 'LICENSE'
   push:
     tags:
-      - 'v*'
+      - 'v*-alpha.*'
 
 permissions:
   contents: read
+
+concurrency:
+  group: package-alpha-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   package:
@@ -27,6 +38,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version: '1.25.x'
@@ -34,10 +47,87 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Test package version contract
+        run: python -m unittest discover -s tools -p test_package_alpha.py -v
       - name: Build and verify native archive
+        env:
+          DOU_RELEASE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version || (github.event_name == 'pull_request' && 'v0.0.0-alpha.0') || '' }}
         run: python tools/package_alpha.py
       - uses: actions/upload-artifact@v6
         with:
           name: dou-alpha-${{ matrix.os }}
           path: dist/
           if-no-files-found: error
+
+  verify-release:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a release commit already on main
+        if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.version != '')
+        run: git merge-base --is-ancestor HEAD origin/main
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v7
+        with:
+          name: dou-alpha-ubuntu-latest
+          path: release-verify
+      - name: Verify archived compiler and select it for conformance tests
+        working-directory: release-verify
+        run: |
+          sha256sum -c ./*.sha256
+          tar -xzf ./*.tar.gz
+          compiler=$(find "$PWD" -type f -name dou-tsc)
+          test -x "$compiler"
+          echo "DOU_TYPESCRIPT_COMPILER=$compiler" >> "$GITHUB_ENV"
+      - name: Verify formatting and runtime
+        run: |
+          test -z "$(gofmt -l cmd internal)"
+          go test ./...
+          go test -race ./...
+          go vet ./...
+
+  publish-alpha:
+    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.version != '')
+    needs: [package, verify-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: dou-alpha-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify all release assets
+        working-directory: release-assets
+        run: |
+          test "$(find . -maxdepth 1 -name '*.tar.gz' | wc -l)" -eq 3
+          test "$(find . -maxdepth 1 -name '*.sha256' | wc -l)" -eq 3
+          sha256sum -c ./*.sha256
+      - name: Publish the verified alpha prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
+          CREATE_TAG: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [ "$CREATE_TAG" = true ]; then
+            # A new ref is created only after all test and packaging gates.
+            # This fails rather than moving an existing tag.
+            gh api "repos/$GH_REPO/git/refs" --method POST \
+              -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          fi
+          gh release create "$TAG" release-assets/*.tar.gz release-assets/*.sha256 \
+            --verify-tag --prerelease --title "Dou $TAG" --generate-notes \
+            --notes "Experimental alpha. Keep dou and dou-tsc together. TypeScript and ECMAScript conformance are incomplete. Verify the SHA-256 checksum before use."

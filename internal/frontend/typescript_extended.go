@@ -202,6 +202,20 @@ func completeAssignmentOperator(kind TypeScriptSyntaxKind) (string, bool) {
 		return "/=", true
 	case TypeScriptKindPercentEqualsToken:
 		return "%=", true
+	case TypeScriptKindAsteriskAsteriskEqualsToken:
+		return "**=", true
+	case TypeScriptKindLessThanLessThanEqualsToken:
+		return "<<=", true
+	case TypeScriptKindGreaterThanGreaterThanEqualsToken:
+		return ">>=", true
+	case TypeScriptKindGreaterThanGreaterThanGreaterThanEqualsToken:
+		return ">>>=", true
+	case TypeScriptKindAmpersandEqualsToken:
+		return "&=", true
+	case TypeScriptKindBarEqualsToken:
+		return "|=", true
+	case TypeScriptKindCaretEqualsToken:
+		return "^=", true
 	case TypeScriptKindBarBarEqualsToken:
 		return "||=", true
 	case TypeScriptKindAmpersandAmpersandEqualsToken:
@@ -219,8 +233,8 @@ func (l *completeTypeScriptLowerer) lowerCompoundAssignment(target, right Expres
 		old := Identifier{Name: oldName}
 		var result Expression
 		switch operator {
-		case "+=", "-=", "*=", "/=", "%=":
-			result = AssignmentExpr{Target: target, Value: BinaryExpr{Op: operator[:1], Left: old, Right: right}}
+		case "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=":
+			result = AssignmentExpr{Target: target, Value: BinaryExpr{Op: operator[:len(operator)-1], Left: old, Right: right}}
 		case "&&=":
 			result = ConditionalExpr{Condition: old, Then: AssignmentExpr{Target: target, Value: right}, Else: old}
 		case "||=":

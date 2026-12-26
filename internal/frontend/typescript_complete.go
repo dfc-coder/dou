@@ -737,6 +737,11 @@ func (l *completeTypeScriptLowerer) lowerParameters(node TypeScriptNode) ([]stri
 			if err != nil {
 				return nil, nil, err
 			}
+			// TypeScript's explicit this parameter is type-only. The receiver
+			// is supplied independently by the runtime, not by arguments.
+			if paramName == "this" {
+				continue
+			}
 		} else {
 			paramName = l.tmp("param")
 		}
@@ -1781,7 +1786,7 @@ func (l *completeTypeScriptLowerer) lowerBinary(node TypeScriptNode) (Expression
 		}
 	}
 	switch op {
-	case "+=", "-=", "*=", "/=", "%=", "&&=", "||=", "??=":
+	case "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=", "||=", "??=":
 		value, err := l.lowerCompoundAssignment(left, right, op)
 		if err != nil {
 			return nil, err
