@@ -51,7 +51,7 @@ def release_version(value: str) -> str:
 
 
 def package() -> None:
-    version = release_version(os.environ.get("DOU_RELEASE_VERSION", ""))
+    alpha_version = release_version(os.environ.get("DOU_RELEASE_VERSION", ""))
     env = dict(os.environ, CGO_ENABLED="0", GOTOOLCHAIN="auto")
     goenv = json.loads(go("env", "-json", "GOOS", "GOARCH", "GOEXE", "GOROOT", "GOMODCACHE", env=env))
     pin = re.search(
@@ -73,8 +73,8 @@ def package() -> None:
         frontend = stage / f"dou-tsc{extension}"
 
         build_flags = ["-trimpath"]
-        if version:
-            build_flags.extend(["-ldflags", f"-X main.version={version}"])
+        if alpha_version:
+            build_flags.extend(["-ldflags", f"-X main.version={alpha_version}"])
         go("build", *build_flags, "-o", str(dou), "./cmd/dou", env=env)
         go("install", f"{COMPILER_MODULE}/cmd/tsc@{commit}", env=dict(env, GOBIN=str(stage)))
         (stage / f"tsc{extension}").rename(frontend)
@@ -88,8 +88,8 @@ def package() -> None:
         for line in frontend_info.splitlines():
             fields = line.strip().split()
             if len(fields) >= 3 and fields[0] in ("mod", "dep"):
-                module, version = fields[1:3]
-                source = module_cache_path(Path(goenv["GOMODCACHE"]), module, version)
+                module, dependency_version = fields[1:3]
+                source = module_cache_path(Path(goenv["GOMODCACHE"]), module, dependency_version)
                 copy_notices(source, notices / module)
 
         # The upstream repository-wide NOTICE is not in the nested Go module.
@@ -99,7 +99,7 @@ def package() -> None:
             notice.write_bytes(response.read())
 
         (stage / "BUILD-INFO.txt").write_text(
-            f"Release version: {version or 'development'}\nFrontend revision: {commit}\n\n"
+            f"Release version: {alpha_version or 'development'}\nFrontend revision: {commit}\n\n"
             + go("version", "-m", str(dou), env=env)
             + "\n\n"
             + frontend_info
@@ -108,7 +108,7 @@ def package() -> None:
         )
 
         # Smoke-test the extracted archive, not just the staging binaries.
-        archive_name = f"dou-{version}-{goenv['GOOS']}-{goenv['GOARCH']}" if version else name
+        archive_name = f"dou-{alpha_version}-{goenv['GOOS']}-{goenv['GOARCH']}" if alpha_version else name
         archive = output / f"{archive_name}.tar.gz"
         with tarfile.open(archive, "w:gz") as bundle:
             bundle.add(stage, arcname=name)
@@ -122,11 +122,11 @@ def package() -> None:
         smoke.write_text('console.log(await Promise.resolve(42))\n', encoding="utf-8")
         smoke_env = env.copy()
         smoke_env.pop("DOU_TYPESCRIPT_COMPILER", None)
-        if version:
+        if alpha_version:
             reported = subprocess.check_output(
                 [str(installed), "--version"], env=smoke_env, text=True, timeout=60
             ).strip()
-            if reported != f"dou version {version}":
+            if reported != f"dou version {alpha_version}":
                 raise RuntimeError(f"Packaged version mismatch: {reported!r}")
         result = subprocess.check_output(
             [str(installed), "run", str(smoke)], env=smoke_env, text=True, timeout=60
