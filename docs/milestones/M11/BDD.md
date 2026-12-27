@@ -40,3 +40,7 @@ Correct object descriptors and prototype semantics, complete functions/classes,
 iterator and generator protocols, Symbol and BigInt, Promise and ESM linkage.
 Each correction requires a permanent focused regression and updated evidence.
 Do not exclude tests solely because the language feature is unimplemented.
+
+- Given an ordinary function with own methods and a constructor prototype,
+  when called/constructed, then property reads, inherited methods and
+  instanceof observe that prototype; replacing it affects future instances.

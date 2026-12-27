@@ -69,3 +69,8 @@ failure, zero passes, or loss of a previously passing case exit nonzero.
    arbitrary-precision BigInt and numeric mixing rules.
 5. Promise job ordering and thenable assimilation; ESM instantiation/evaluation,
    cycles/live bindings; expand corpus and automate regression comparison.
+
+Ordinary native functions also receive lazy own-property storage and a mutable
+constructor prototype, enabling Test262's official harness functions to carry
+methods and create errors. This does not implement full Function.prototype or
+property descriptor attributes; those remain separate conformance work.

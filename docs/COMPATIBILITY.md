@@ -150,3 +150,8 @@ limits separately; see [M11 SDD](milestones/M11/SDD.md). New differential
 fixtures cover immutable destructured bindings, unresolved update names and
 coercion before const update rejection. Complete Script/Realm variants,
 negative phases and module graph fixtures remain pending.
+
+Ordinary user-defined functions now support own properties and a mutable
+constructor prototype, including prototype-based instanceof for ordinary
+object instances. Full descriptor attributes, native/builtin function
+reflection and Function.prototype.call/apply/bind remain incomplete.

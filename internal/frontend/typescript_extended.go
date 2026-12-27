@@ -180,7 +180,7 @@ func (l *completeTypeScriptLowerer) bindingStatements(target TypeScriptNode, val
 	case TypeScriptKindArrayBindingPattern, TypeScriptKindObjectBindingPattern:
 		name := l.tmp("binding_source")
 		out := []Statement{VarDecl{Name: name, Value: value}}
-		bindings, err := l.destructure(target, Identifier{Name: name}, exported)
+		bindings, err := l.destructure(target, Identifier{Name: name}, "", exported)
 		if err != nil {
 			return nil, err
 		}

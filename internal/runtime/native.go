@@ -71,6 +71,22 @@ type nativeFunction struct {
 	module      *module.NativeModule
 	closure     *nativeEnv
 	layout      *nativeSlotLayout
+	properties  *nativeObject
+}
+
+// object lazily creates the ordinary function's own property storage. Calls
+// that never inspect or construct a function do not allocate a prototype.
+func (fn *nativeFunction) object() *nativeObject {
+	if fn.properties == nil {
+		fn.properties = newNativeObject(nil)
+		if !fn.lexicalThis && !isNativeAsyncFunction(fn) {
+			prototype := nativeObjectValue(map[string]NativeValue{
+				"constructor": {Kind: NativeFunctionValue, Function: fn},
+			})
+			fn.properties.set("prototype", prototype)
+		}
+	}
+	return fn.properties
 }
 
 type nativeEnv struct {
@@ -365,6 +381,9 @@ func (f *nativeFrame) construct(callee NativeValue, args []NativeValue) (NativeV
 	}
 	if callee.Kind == NativeFunctionValue && callee.Function != nil && !callee.Function.lexicalThis && !isNativeAsyncFunction(callee.Function) {
 		obj := nativeObjectValue(nil)
+		if proto, ok := callee.Function.object().get("prototype"); ok && proto.Kind == NativeObjectValue && proto.Object != nil {
+			obj.Object.properties = &nativeObjectProperties{proto: proto.Object}
+		}
 		result, err := f.callWithThis(callee, args, obj)
 		if err != nil {
 			return NativeValue{}, err
@@ -794,6 +813,17 @@ func (f *nativeFrame) loadProperty(value NativeValue, property string) (NativeVa
 		return result, nil
 	}
 	switch value.Kind {
+	case NativeFunctionValue:
+		if value.Function == nil {
+			return NativeValue{Kind: NativeUndefined}, nil
+		}
+		if result, ok := value.Function.object().get(property); ok {
+			return result, nil
+		}
+		if property == "name" {
+			return stringValue(value.Function.name), nil
+		}
+		return NativeValue{Kind: NativeUndefined}, nil
 	case NativeObjectValue:
 		if value.Object == nil {
 			return NativeValue{Kind: NativeUndefined}, nil
@@ -859,6 +889,10 @@ func (f *nativeFrame) loadProperty(value NativeValue, property string) (NativeVa
 }
 
 func (f *nativeFrame) storeProperty(value NativeValue, property string, assigned NativeValue) error {
+	if value.Kind == NativeFunctionValue && value.Function != nil {
+		value.Function.object().set(property, assigned)
+		return nil
+	}
 	if value.Kind == NativeArrayValue && value.Array != nil && property == "length" {
 		n := nativeNumeric(assigned)
 		if value.Array.frozen {
@@ -941,6 +975,12 @@ func (f *nativeFrame) loadIndex(value, index NativeValue) (NativeValue, error) {
 			return NativeValue{Kind: NativeUndefined}, nil
 		}
 		return value.Array.elements[i], nil
+	case NativeFunctionValue:
+		key, err := f.toPropertyKey(index)
+		if err != nil {
+			return NativeValue{}, err
+		}
+		return f.loadProperty(value, key)
 	case NativeObjectValue:
 		if value.Object == nil {
 			return NativeValue{Kind: NativeUndefined}, nil
@@ -991,6 +1031,12 @@ func (f *nativeFrame) storeIndex(value, index, assigned NativeValue) error {
 		}
 		value.Array.elements[i] = assigned
 		return nil
+	case NativeFunctionValue:
+		key, err := f.toPropertyKey(index)
+		if err != nil {
+			return err
+		}
+		return f.storeProperty(value, key, assigned)
 	case NativeObjectValue:
 		if value.Object == nil {
 			return nativeTypeError("cannot assign index on object")
@@ -1196,7 +1242,24 @@ func nativeInstanceOf(value, constructor NativeValue) (bool, error) {
 			return false, nil
 		}
 	}
-	if constructor.Kind == NativeObjectValue && constructor.Object != nil || constructor.Kind == NativeFunctionValue && constructor.Function != nil {
+	if constructor.Kind == NativeFunctionValue && constructor.Function != nil {
+		if !isNativeObjectResult(value) {
+			return false, nil
+		}
+		prototype, ok := constructor.Function.object().get("prototype")
+		if !ok || prototype.Kind != NativeObjectValue || prototype.Object == nil {
+			return false, nativeTypeError("Function has non-object prototype in instanceof check")
+		}
+		if value.Kind == NativeObjectValue && value.Object != nil {
+			for current := value.Object.prototype(); current != nil; current = current.prototype() {
+				if current == prototype.Object {
+					return true, nil
+				}
+			}
+		}
+		return false, nil
+	}
+	if constructor.Kind == NativeObjectValue && constructor.Object != nil {
 		return false, nil
 	}
 
