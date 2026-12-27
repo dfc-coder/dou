@@ -9,6 +9,14 @@ on:
         description: 'Fast-forward fork main and prepare a candidate (requires TYPESCRIPT_SYNC_TOKEN)'
         type: boolean
         default: false
+  pull_request:
+    paths:
+      - '.github/workflows/typescript-upstream-sync.yml'
+      - 'tools/typescript_sync.py'
+      - 'tools/test_typescript_sync.py'
+      - 'tools/verify_embedded_frontend.py'
+      - 'experiments/embedded-frontend/**'
+      - 'internal/frontend/**'
   push:
     branches:
       - automation/typescript-upstream-sync
@@ -24,6 +32,8 @@ jobs:
   prepare:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      DOU_SYNC_HARNESS_SHA: ${{ github.sha }}
     outputs:
       candidate: ${{ steps.sync.outputs.candidate || steps.plan.outputs.candidate }}
       branch: ${{ steps.sync.outputs.branch || steps.plan.outputs.branch }}
@@ -48,7 +58,7 @@ jobs:
         run: python tools/typescript_sync.py prepare
       - name: Sync mirror and prepare candidate
         id: sync
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.apply)
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.apply) && needs.prepare.outputs.candidate != '' && needs.prepare.outputs.branch != 'dou-integration'
         env:
           GH_TOKEN: ${{ secrets.TYPESCRIPT_SYNC_TOKEN }}
         run: |
@@ -75,10 +85,43 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Test262 runner
+        run: python -m pip install -r tools/requirements-test262.txt
+      - name: Check out pinned Test262 corpus
+        uses: actions/checkout@v6
+        with:
+          repository: tc39/test262
+          ref: 3bdf15a6e251c469fea90cc613486b84272785a7
+          path: .test262
+          persist-credentials: false
+          sparse-checkout: |
+            harness
+            test/language/statements/while
+            test/language/expressions/logical-and
+            test/language/expressions/conditional
+            test/language/expressions/addition
+            test/built-ins/Object/defineProperty
+            test/language/statements/class
+            test/language/expressions/function
+            test/language/statements/for-of
+            test/language/expressions/generators
+            test/built-ins/BigInt
+            test/built-ins/Symbol
+            test/built-ins/Promise/resolve
+            test/language/module-code
       - name: Verify embedded frontend against Dou
         env:
           CANDIDATE: ${{ needs.prepare.outputs.candidate }}
-        run: bash experiments/embedded-frontend/run.sh "$CANDIDATE"
+        run: python tools/verify_embedded_frontend.py --revision "$CANDIDATE" --race --suite .test262 --out conformance/sync-test262-results.json
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: sync-test262-diagnostics
+          path: conformance/sync-test262-results.json
+          if-no-files-found: warn
 
   publish:
     needs: [prepare, validate]

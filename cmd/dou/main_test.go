@@ -304,8 +304,12 @@ func TestRunReturnsFailureOnFrontendError(t *testing.T) {
 	if status == 0 {
 		t.Fatal("status = 0, want failure")
 	}
-	if !strings.Contains(stderr.String(), filename) {
-		t.Fatalf("stderr = %q, want filename", stderr.String())
+	real, err := filepath.EvalSymlinks(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(filepath.ToSlash(stderr.String()), filepath.ToSlash(real)) {
+		t.Fatalf("stderr = %q, want canonical filename %q", stderr.String(), real)
 	}
 }
 

@@ -146,12 +146,16 @@ func BuildNative(entry string) (NativeProgram, error) {
 	if err != nil {
 		return NativeProgram{}, err
 	}
+	entryReal, err := filepath.EvalSymlinks(entryPath)
+	if err != nil {
+		return NativeProgram{}, err
+	}
 	root, err := os.OpenRoot(rootPath)
 	if err != nil {
 		return NativeProgram{}, err
 	}
 	defer root.Close()
-	return buildNativeWithFS(entryPath, &moduleFS{root: root, path: rootPath})
+	return buildNativeWithFS(entryReal, &moduleFS{root: root, path: rootPath})
 }
 
 func buildNativeWithFS(entryPath string, fs *moduleFS) (NativeProgram, error) {
