@@ -69,6 +69,8 @@ const (
 	NativeLeaveScope
 	NativeMarkConst
 	NativeCloneScope
+	NativeUpdateProperty
+	NativeUpdateIndex
 )
 
 type NativeInstruction struct {
@@ -294,7 +296,7 @@ func analyzeNativeIn(fs *moduleFS, path string) (*nativeSourceModule, error) {
 		exports: make(map[string]struct{}),
 	}
 	seenDependencies := make(map[string]struct{})
-	seenLocals := make(map[string]struct{})
+	seenLocals := make(map[string]string)
 
 	for _, stmt := range program.Statements {
 		switch s := stmt.(type) {
@@ -311,21 +313,21 @@ func analyzeNativeIn(fs *moduleFS, path string) (*nativeSourceModule, error) {
 				if _, exists := seenLocals[specifier.Local]; exists {
 					return nil, fmt.Errorf("native module: %s: duplicate local binding %q", path, specifier.Local)
 				}
-				seenLocals[specifier.Local] = struct{}{}
+				seenLocals[specifier.Local] = "import"
 				node.imports = append(node.imports, nativeImportRef{
 					path: dependency, imported: specifier.Imported, local: specifier.Local,
 				})
 			}
 		case frontend.VarDecl:
-			if err := registerNativeDeclaration(path, s.Name, s.Exported, seenLocals, node.exports); err != nil {
+			if err := registerNativeDeclaration(path, s.Name, s.Kind, s.Exported, seenLocals, node.exports); err != nil {
 				return nil, err
 			}
 		case frontend.FunctionDecl:
-			if err := registerNativeDeclaration(path, s.Name, s.Exported, seenLocals, node.exports); err != nil {
+			if err := registerNativeDeclaration(path, s.Name, "function", s.Exported, seenLocals, node.exports); err != nil {
 				return nil, err
 			}
 		case frontend.ClassDecl:
-			if err := registerNativeDeclaration(path, s.Name, s.Exported, seenLocals, node.exports); err != nil {
+			if err := registerNativeDeclaration(path, s.Name, "class", s.Exported, seenLocals, node.exports); err != nil {
 				return nil, err
 			}
 		}
@@ -333,11 +335,11 @@ func analyzeNativeIn(fs *moduleFS, path string) (*nativeSourceModule, error) {
 	return node, nil
 }
 
-func registerNativeDeclaration(path, name string, exported bool, locals, exports map[string]struct{}) error {
-	if _, exists := locals[name]; exists {
+func registerNativeDeclaration(path, name, kind string, exported bool, locals map[string]string, exports map[string]struct{}) error {
+	if previous, exists := locals[name]; exists && (previous != "var" || kind != "var") {
 		return fmt.Errorf("native module: %s: duplicate local binding %q", path, name)
 	}
-	locals[name] = struct{}{}
+	locals[name] = kind
 	if !exported {
 		return nil
 	}
@@ -1254,11 +1256,27 @@ func (c *nativeCompiler) conditional(expr frontend.ConditionalExpr) error {
 }
 
 func (c *nativeCompiler) update(expr frontend.UpdateExpr) error {
-	target, ok := expr.Target.(frontend.Identifier)
-	if !ok {
+	ins := NativeInstruction{Number: float64(expr.Delta), Bool: expr.Prefix}
+	switch target := expr.Target.(type) {
+	case frontend.Identifier:
+		ins.Op, ins.Text = NativeUpdateLocal, target.Name
+	case frontend.MemberExpr:
+		if err := c.expression(target.Object); err != nil {
+			return err
+		}
+		ins.Op, ins.Text = NativeUpdateProperty, target.Property
+	case frontend.IndexExpr:
+		if err := c.expression(target.Object); err != nil {
+			return err
+		}
+		if err := c.expression(target.Index); err != nil {
+			return err
+		}
+		ins.Op = NativeUpdateIndex
+	default:
 		return fmt.Errorf("%s: unsupported native update target %T", c.filename, expr.Target)
 	}
-	c.emit(NativeInstruction{Op: NativeUpdateLocal, Text: target.Name, Number: float64(expr.Delta), Bool: expr.Prefix})
+	c.emit(ins)
 	return nil
 }
 

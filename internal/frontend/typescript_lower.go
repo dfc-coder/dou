@@ -313,7 +313,11 @@ func (l *typeScriptRuntimeLowerer) lowerVariableDeclarationList(node TypeScriptN
 			return nil, err
 		}
 		if !ok || initializerNode.Index == nameNode.Index {
-			return nil, l.gap(item, "variable declaration without initializer")
+			if kind == "const" {
+				return nil, l.gap(item, "constant declaration without initializer")
+			}
+			statements = append(statements, VarDecl{Name: name, Value: UndefinedLiteral{}, Kind: kind, Exported: exported})
+			continue
 		}
 		value, err := l.lowerExpression(initializerNode)
 		if err != nil {

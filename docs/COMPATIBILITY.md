@@ -155,3 +155,7 @@ Ordinary user-defined functions now support own properties and a mutable
 constructor prototype, including prototype-based instanceof for ordinary
 object instances. Full descriptor attributes, native/builtin function
 reflection and Function.prototype.call/apply/bind remain incomplete.
+
+## M11.2 value and ordinary descriptor increment
+
+Repeated top-level `var` declarations are accepted while lexical/import conflicts remain errors. Error constructors and reference-error identity, primitive wrappers and ordinary Object construction, and ordinary-object descriptor operations (`defineProperty`, `getOwnPropertyDescriptor`, hidden own properties, accessor/data transitions and non-configurable attributes) have dedicated differential tests. Exotic objects, full prototype/realm semantics, array descriptors and primitive boxing for all reflection APIs remain incomplete. The existing Test262 manifest and regression floor are unchanged.

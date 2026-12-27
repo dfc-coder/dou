@@ -56,6 +56,14 @@ func (f *nativeFrame) toPrimitive(value NativeValue, hint nativePrimitiveHint) (
 			}
 		}
 		if method.Kind == NativeUndefined {
+			if value.Kind == NativeObjectValue && value.Object != nil && !value.Object.hasProperty(name) {
+				if boxed, ok := value.Object.get("__boxedValue"); ok {
+					if name == "valueOf" {
+						return boxed, nil
+					}
+					return stringValue(nativeString(boxed)), nil
+				}
+			}
 			if name == "valueOf" {
 				continue
 			}

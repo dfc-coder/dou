@@ -320,10 +320,12 @@ func (o *nativeObject) rangeValues(fn func(string, NativeValue) bool) {
 type nativeAccessor struct{ getter, setter NativeValue }
 
 type nativeObjectProperties struct {
-	proto         *nativeObject
-	accessors     map[string]nativeAccessor
-	nonEnumerable map[string]struct{}
-	superPending  bool
+	proto           *nativeObject
+	accessors       map[string]nativeAccessor
+	nonEnumerable   map[string]struct{}
+	nonWritable     map[string]struct{}
+	nonConfigurable map[string]struct{}
+	superPending    bool
 }
 
 func (o *nativeObject) hasProperty(name string) bool {

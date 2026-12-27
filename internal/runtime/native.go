@@ -262,6 +262,7 @@ type nativeRuntime struct {
 	microtasks   ring[func() error]
 	layouts      map[*module.NativeFunction]*nativeSlotLayout
 	stacks       [][]NativeValue
+	globals      map[string]NativeValue
 	promises     []*nativePromise
 	host         *nativeHostRuntime
 }
@@ -416,17 +417,46 @@ func (f *nativeFrame) construct(callee NativeValue, args []NativeValue) (NativeV
 		return value, err
 	}
 	name := callee.Builtin.name
-	message := ""
-	if len(args) > 0 && args[0].Kind != NativeUndefined {
-		message = nativeString(args[0])
+	if isNativeErrorFamily(name) {
+		message := ""
+		if len(args) > 0 && args[0].Kind != NativeUndefined {
+			var err error
+			message, err = f.toString(args[0])
+			if err != nil {
+				return NativeValue{}, err
+			}
+		}
+		return nativeErrorValue(name, message), nil
 	}
 	switch name {
-	case "Error", "TypeError", "RangeError":
-		return nativeErrorValue(name, message), nil
+	case "Object":
+		value := arg(args, 0)
+		if isNativeObjectResult(value) {
+			return value, nil
+		}
+		switch value.Kind {
+		case NativeString:
+			return f.construct(nativeBuiltinValue("String", NativeValue{}), args)
+		case NativeNumber:
+			return f.construct(nativeBuiltinValue("Number", NativeValue{}), args)
+		case NativeBoolean:
+			return f.construct(nativeBuiltinValue("Boolean", NativeValue{}), args)
+		default:
+			return nativeObjectValue(nil), nil
+		}
+	case "Boolean":
+		return nativeObjectValue(map[string]NativeValue{
+			"__boxedType":  stringValue("Boolean"),
+			"__boxedValue": boolValue(nativeTruthy(arg(args, 0))),
+		}), nil
 	case "String":
 		value := ""
 		if len(args) > 0 {
-			value = nativeString(args[0])
+			var err error
+			value, err = f.toString(args[0])
+			if err != nil {
+				return NativeValue{}, err
+			}
 		}
 		return nativeObjectValue(map[string]NativeValue{
 			"__boxedType":  {Kind: NativeString, String: "String"},
@@ -435,10 +465,11 @@ func (f *nativeFrame) construct(callee NativeValue, args []NativeValue) (NativeV
 	case "Number":
 		value := float64(0)
 		if len(args) > 0 {
-			if args[0].Kind != NativeNumber {
-				return NativeValue{}, nativeTypeError("Number wrapper requires a number in the native subset")
+			var err error
+			value, err = f.toNumber(args[0])
+			if err != nil {
+				return NativeValue{}, err
 			}
-			value = args[0].Number
 		}
 		return nativeObjectValue(map[string]NativeValue{
 			"__boxedType":  {Kind: NativeString, String: "Number"},
@@ -767,7 +798,7 @@ func (f *nativeFrame) callBuiltin(builtin *nativeBuiltin, args []NativeValue) (N
 		return nativeEnumerableKeys(args)
 	case "Object.assign":
 		return f.nativeObjectAssign(args)
-	case "Error", "TypeError", "RangeError":
+	case "Object", "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError":
 		return f.construct(NativeValue{Kind: NativeBuiltinValue, Builtin: builtin}, args)
 	case "console.log", "console.warn", "console.error":
 		parts := make([]string, len(args))
@@ -875,12 +906,32 @@ func (f *nativeFrame) loadProperty(value NativeValue, property string) (NativeVa
 			return NativeValue{Kind: NativeString, String: value.Error.name}, nil
 		case "message":
 			return NativeValue{Kind: NativeString, String: value.Error.message}, nil
+		case "constructor":
+			if constructor, ok := f.runtime.global(value.Error.name); ok {
+				return constructor, nil
+			}
+			return NativeValue{}, nil
 		default:
 			return NativeValue{Kind: NativeUndefined}, nil
 		}
 	case NativeBuiltinValue:
-		if value.Builtin != nil && value.Builtin.name == "Array" && property == "isArray" {
-			return nativeBuiltinValue("Array.isArray", NativeValue{}), nil
+		if value.Builtin != nil {
+			if property == "name" {
+				name := value.Builtin.name
+				if i := strings.LastIndexByte(name, '.'); i >= 0 {
+					name = name[i+1:]
+				}
+				return stringValue(name), nil
+			}
+			if value.Builtin.name == "Object" {
+				switch property {
+				case "assign", "keys", "values", "entries", "hasOwn", "freeze", "isFrozen", "is", "defineProperty", "getOwnPropertyDescriptor":
+					return nativeBuiltinValue("Object."+property, NativeValue{}), nil
+				}
+			}
+			if value.Builtin.name == "Array" && property == "isArray" {
+				return nativeBuiltinValue("Array.isArray", NativeValue{}), nil
+			}
 		}
 		return NativeValue{Kind: NativeUndefined}, nil
 	default:
@@ -931,9 +982,6 @@ func (f *nativeFrame) storeProperty(value NativeValue, property string, assigned
 	if value.Kind != NativeObjectValue || value.Object == nil {
 		return nativeTypeError("cannot write property %q on %s", property, nativeTypeName(value))
 	}
-	if value.Object.frozen {
-		return nativeTypeError("cannot mutate frozen object")
-	}
 	for current := value.Object; current != nil; current = current.prototype() {
 		if current.properties != nil {
 			if accessor, ok := current.properties.accessors[property]; ok {
@@ -945,12 +993,21 @@ func (f *nativeFrame) storeProperty(value NativeValue, property string, assigned
 			}
 		}
 		if _, own := current.get(property); own {
+			if current.frozen {
+				return nativeTypeError("cannot mutate frozen object")
+			}
+			if current.properties != nil && nativeFlag(current.properties.nonWritable, property) {
+				return nativeTypeError("cannot assign to read-only property %q", property)
+			}
 			if current != value.Object {
 				break
 			}
 			value.Object.set(property, assigned)
 			return nil
 		}
+	}
+	if value.Object.frozen {
+		return nativeTypeError("cannot mutate frozen object")
 	}
 	value.Object.set(property, assigned)
 	return nil
@@ -1041,15 +1098,11 @@ func (f *nativeFrame) storeIndex(value, index, assigned NativeValue) error {
 		if value.Object == nil {
 			return nativeTypeError("cannot assign index on object")
 		}
-		if value.Object.frozen {
-			return nativeTypeError("cannot mutate frozen object")
-		}
 		key, err := f.toPropertyKey(index)
 		if err != nil {
 			return err
 		}
-		value.Object.set(key, assigned)
-		return nil
+		return f.storeProperty(value, key, assigned)
 	default:
 		return nativeTypeError("cannot assign index on %s", nativeTypeName(value))
 	}
@@ -1092,13 +1145,7 @@ func nativeGlobal(name string) (NativeValue, bool) {
 		return nativeBuiltinValue("__dou_values", NativeValue{}), true
 	case "__dou_keys":
 		return nativeBuiltinValue("__dou_keys", NativeValue{}), true
-	case "Object":
-		props := map[string]NativeValue{}
-		for _, k := range []string{"assign", "keys", "values", "entries", "hasOwn", "freeze", "isFrozen", "is"} {
-			props[k] = nativeBuiltinValue("Object."+k, NativeValue{})
-		}
-		return nativeObjectValue(props), true
-	case "Error", "TypeError", "RangeError", "String", "Number", "Array", "Promise", "Uint8Array":
+	case "Object", "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError", "String", "Number", "Array", "Promise", "Uint8Array":
 		return nativeBuiltinValue(name, NativeValue{}), true
 	case "console":
 		return nativeObjectValue(map[string]NativeValue{
@@ -1270,9 +1317,11 @@ func nativeInstanceOf(value, constructor NativeValue) (bool, error) {
 	switch name {
 	case "Error":
 		return value.Kind == NativeErrorValue || nativeErrorFamily(value) != "", nil
-	case "TypeError", "RangeError", "SyntaxError":
+	case "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError":
 		return value.Kind == NativeErrorValue && value.Error != nil && value.Error.name == name || nativeErrorFamily(value) == name, nil
-	case "String", "Number":
+	case "Object":
+		return isNativeObjectResult(value), nil
+	case "String", "Number", "Boolean":
 		if value.Kind != NativeObjectValue || value.Object == nil {
 			return false, nil
 		}

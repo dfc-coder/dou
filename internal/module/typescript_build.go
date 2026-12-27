@@ -134,7 +134,7 @@ func analyzeTypeScript(path string) (*nativeSourceModule, error) {
 		exports: make(map[string]struct{}),
 	}
 	seenDependencies := make(map[string]struct{})
-	seenLocals := make(map[string]struct{})
+	seenLocals := make(map[string]string)
 
 	for _, statement := range program.Statements {
 		switch current := statement.(type) {
@@ -151,21 +151,21 @@ func analyzeTypeScript(path string) (*nativeSourceModule, error) {
 				if _, exists := seenLocals[specifier.Local]; exists {
 					return nil, fmt.Errorf("typescript module: %s: duplicate local binding %q", path, specifier.Local)
 				}
-				seenLocals[specifier.Local] = struct{}{}
+				seenLocals[specifier.Local] = "import"
 				node.imports = append(node.imports, nativeImportRef{
 					path: dependency, imported: specifier.Imported, local: specifier.Local,
 				})
 			}
 		case frontend.VarDecl:
-			if err := registerNativeDeclaration(path, current.Name, current.Exported, seenLocals, node.exports); err != nil {
+			if err := registerNativeDeclaration(path, current.Name, current.Kind, current.Exported, seenLocals, node.exports); err != nil {
 				return nil, err
 			}
 		case frontend.FunctionDecl:
-			if err := registerNativeDeclaration(path, current.Name, current.Exported, seenLocals, node.exports); err != nil {
+			if err := registerNativeDeclaration(path, current.Name, "function", current.Exported, seenLocals, node.exports); err != nil {
 				return nil, err
 			}
 		case frontend.ClassDecl:
-			if err := registerNativeDeclaration(path, current.Name, current.Exported, seenLocals, node.exports); err != nil {
+			if err := registerNativeDeclaration(path, current.Name, "class", current.Exported, seenLocals, node.exports); err != nil {
 				return nil, err
 			}
 		}
