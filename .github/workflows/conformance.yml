@@ -66,6 +66,7 @@ jobs:
           python tools/test262_runner.py \
             --dou "$RUNNER_TEMP/dou-tools/dou" --suite .test262 \
             --frontend-revision cf7b9361a33fa0c8e1afa3cf45fde29c9ab23ec0 \
+            --baseline conformance/test262-baseline.json \
             --out conformance/test262-results.json | tee conformance-summary.txt
         shell: bash
       - name: Publish job summary

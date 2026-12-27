@@ -51,9 +51,9 @@ python tools/test262_runner.py --dou ./dou --suite .test262 \
 ```
 
 Set `DOU_TYPESCRIPT_COMPILER` to the pinned compiler executable before
-running. Retrieve the JSON from the M11 GitHub Actions artifact. To enforce
-regression protection against a reviewed prior report, supply
-`--baseline path/to/prior-results.json`. Language failures remain visible
+running. Retrieve the JSON from the M11 GitHub Actions artifact. The reviewed first baseline is committed at
+`conformance/test262-baseline.json`; CI supplies `--baseline` automatically.
+Local runs can supply that path or another compatible report. Language failures remain visible
 but do not themselves invalidate diagnostic collection; synchronous harness
 failure, zero passes, or loss of a previously passing case exit nonzero.
 
@@ -74,3 +74,15 @@ Ordinary native functions also receive lazy own-property storage and a mutable
 constructor prototype, enabling Test262's official harness functions to carry
 methods and create errors. This does not implement full Function.prototype or
 property descriptor attributes; those remain separate conformance work.
+
+## Initial observed baseline
+
+[GitHub Actions run 52125995115](https://github.com/dfc-coder/dou/actions/runs/52125995115)
+produced 10 diagnostic passes, 27 diagnostic failures and 4 unsupported cases
+out of 41 selected tests; zero harness errors or limit failures. The committed
+snapshot retains case-level evidence and the raw artifact's SHA-256, without
+transient filesystem paths in stderr. It is a regression floor, not a target
+or a full-suite score. Observed early gaps include eval, repeated var bindings,
+ReferenceError constructor, Object.defineProperty, generator syntax, array
+iterators, Symbol/BigInt, Promise.resolve.call, class-name scoping and static
+blocks. Prioritize native semantics rather than removing failing cases.
