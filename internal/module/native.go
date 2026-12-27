@@ -69,6 +69,8 @@ const (
 	NativeLeaveScope
 	NativeMarkConst
 	NativeCloneScope
+	NativeUpdateProperty
+	NativeUpdateIndex
 )
 
 type NativeInstruction struct {
@@ -1254,11 +1256,27 @@ func (c *nativeCompiler) conditional(expr frontend.ConditionalExpr) error {
 }
 
 func (c *nativeCompiler) update(expr frontend.UpdateExpr) error {
-	target, ok := expr.Target.(frontend.Identifier)
-	if !ok {
+	ins := NativeInstruction{Number: float64(expr.Delta), Bool: expr.Prefix}
+	switch target := expr.Target.(type) {
+	case frontend.Identifier:
+		ins.Op, ins.Text = NativeUpdateLocal, target.Name
+	case frontend.MemberExpr:
+		if err := c.expression(target.Object); err != nil {
+			return err
+		}
+		ins.Op, ins.Text = NativeUpdateProperty, target.Property
+	case frontend.IndexExpr:
+		if err := c.expression(target.Object); err != nil {
+			return err
+		}
+		if err := c.expression(target.Index); err != nil {
+			return err
+		}
+		ins.Op = NativeUpdateIndex
+	default:
 		return fmt.Errorf("%s: unsupported native update target %T", c.filename, expr.Target)
 	}
-	c.emit(NativeInstruction{Op: NativeUpdateLocal, Text: target.Name, Number: float64(expr.Delta), Bool: expr.Prefix})
+	c.emit(ins)
 	return nil
 }
 

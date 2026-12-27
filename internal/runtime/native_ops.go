@@ -75,6 +75,8 @@ func (f *nativeFrame) resumeLoop() (NativeValue, error) {
 			err = f.opTypeOfName(ins)
 		case module.NativeUpdateLocal:
 			err = f.opUpdateLocal(ins)
+		case module.NativeUpdateProperty, module.NativeUpdateIndex:
+			err = f.opUpdateMember(ins)
 		case module.NativeExtendedUnary:
 			err = f.opExtendedUnary(ins)
 		case module.NativeExtendedBinary:
@@ -513,6 +515,54 @@ func (f *nativeFrame) opUpdateLocal(ins *module.NativeInstruction) error {
 		f.push(updated)
 	} else {
 		f.push(numberValue(n))
+	}
+	return nil
+}
+
+func (f *nativeFrame) opUpdateMember(ins *module.NativeInstruction) error {
+	indexed := ins.Op == module.NativeUpdateIndex
+	var key NativeValue
+	if indexed {
+		index, err := f.pop()
+		if err != nil {
+			return err
+		}
+		name, err := f.toPropertyKey(index)
+		if err != nil {
+			return err
+		}
+		key = stringValue(name)
+	}
+	object, err := f.pop()
+	if err != nil {
+		return err
+	}
+	var previous NativeValue
+	if indexed {
+		previous, err = f.loadIndex(object, key)
+	} else {
+		previous, err = f.loadProperty(object, ins.Text)
+	}
+	if err != nil {
+		return err
+	}
+	number, err := f.toNumber(previous)
+	if err != nil {
+		return err
+	}
+	updated := numberValue(number + ins.Number)
+	if indexed {
+		err = f.storeIndex(object, key, updated)
+	} else {
+		err = f.storeProperty(object, ins.Text, updated)
+	}
+	if err != nil {
+		return err
+	}
+	if ins.Bool {
+		f.push(updated)
+	} else {
+		f.push(numberValue(number))
 	}
 	return nil
 }
