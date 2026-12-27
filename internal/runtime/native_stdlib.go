@@ -316,6 +316,12 @@ func (f *nativeFrame) callStandardBuiltin(builtin *nativeBuiltin, args []NativeV
 			}
 		}
 		return v, true, nil
+	case "Object.defineProperty":
+		v, e := f.nativeDefineProperty(args)
+		return v, true, e
+	case "Object.getOwnPropertyDescriptor":
+		v, e := f.nativeGetOwnPropertyDescriptor(args)
+		return v, true, e
 	case "Object.keys", "Object.values", "Object.entries", "Object.hasOwn", "Object.freeze", "Object.isFrozen", "Object.is":
 		v, e := f.nativeObjectBuiltin(name, args)
 		return v, true, e
@@ -645,20 +651,15 @@ func (f *nativeFrame) nativeArrayBuiltin(name string, receiver NativeValue, args
 func (f *nativeFrame) nativeObjectBuiltin(name string, args []NativeValue) (NativeValue, error) {
 	v := arg(args, 0)
 	if name == "Object.is" {
-		a, b := v, arg(args, 1)
-		if a.Kind != b.Kind {
-			return boolValue(false), nil
+		return boolValue(nativeSameValue(v, arg(args, 1))), nil
+	}
+	if name == "Object.hasOwn" && v.Kind == NativeObjectValue && v.Object != nil {
+		key, err := f.toPropertyKey(arg(args, 1))
+		if err != nil {
+			return NativeValue{}, err
 		}
-		if a.Kind == NativeNumber {
-			if math.IsNaN(a.Number) && math.IsNaN(b.Number) {
-				return boolValue(true), nil
-			}
-			if a.Number == 0 && b.Number == 0 {
-				return boolValue(math.Signbit(a.Number) == math.Signbit(b.Number)), nil
-			}
-			return boolValue(a.Number == b.Number), nil
-		}
-		return boolValue(nativeStrictEqual(a, b)), nil
+		_, own := nativeOwnDescriptor(v.Object, key)
+		return boolValue(own), nil
 	}
 	switch name {
 	case "Object.freeze":

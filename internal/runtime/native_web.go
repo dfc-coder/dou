@@ -16,7 +16,7 @@ func nativeWebGlobal(name string) (NativeValue, bool) {
 			"parse":     nativeBuiltinValue("JSON.parse", NativeValue{}),
 			"stringify": nativeBuiltinValue("JSON.stringify", NativeValue{}),
 		}), true
-	case "TextEncoder", "TextDecoder", "SyntaxError":
+	case "TextEncoder", "TextDecoder":
 		return nativeBuiltinValue(name, NativeValue{}), true
 	default:
 		return NativeValue{}, false
@@ -49,12 +49,6 @@ func constructNativeWeb(callee NativeValue, args []NativeValue) (NativeValue, bo
 			"ignoreBOM": {Kind: NativeBoolean, Boolean: ignoreBOM},
 			"decode":    nativeBuiltinValue("TextDecoder.decode", receiver),
 		}), true, nil
-	case "SyntaxError":
-		message := ""
-		if len(args) > 0 && args[0].Kind != NativeUndefined {
-			message = nativeString(args[0])
-		}
-		return nativeErrorValue("SyntaxError", message), true, nil
 	default:
 		return NativeValue{}, false, nil
 	}

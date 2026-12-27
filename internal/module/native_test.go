@@ -87,3 +87,15 @@ func writeNativeFile(t *testing.T, path, content string) {
 		t.Fatalf("WriteFile(%q) error = %v", path, err)
 	}
 }
+
+func TestBuildNativeAllowsRepeatedVarButRejectsLexicalConflict(t *testing.T) {
+	entry := filepath.Join(t.TempDir(), "main.ts")
+	writeNativeFile(t, entry, `var x = 1; var x; var x = 2; export var y = x`)
+	if _, err := BuildNative(entry); err != nil {
+		t.Fatalf("repeated var: %v", err)
+	}
+	writeNativeFile(t, entry, `var x = 1; let x = 2`)
+	if _, err := BuildNative(entry); err == nil {
+		t.Fatal("var/let conflict accepted")
+	}
+}

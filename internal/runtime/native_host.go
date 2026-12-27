@@ -141,7 +141,22 @@ func (h *nativeHostRuntime) finish(_ bool) {
 	h.state.workers.Wait()
 }
 
+// Builtin identities are stable within a runtime, never shared across runtimes.
 func (r *nativeRuntime) global(name string) (NativeValue, bool) {
+	if value, ok := r.globals[name]; ok {
+		return value, true
+	}
+	value, ok := r.resolveGlobal(name)
+	if ok && (value.Kind == NativeBuiltinValue || value.Kind == NativeObjectValue) {
+		if r.globals == nil {
+			r.globals = make(map[string]NativeValue)
+		}
+		r.globals[name] = value
+	}
+	return value, ok
+}
+
+func (r *nativeRuntime) resolveGlobal(name string) (NativeValue, bool) {
 	if r.host != nil {
 		switch name {
 		case "dou":

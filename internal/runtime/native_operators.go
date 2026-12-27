@@ -56,23 +56,33 @@ func nativeDelete(args []NativeValue) (NativeValue, error) {
 	obj, key := arg(args, 0), nativePropertyKey(arg(args, 1))
 	if obj.Kind == NativeObjectValue && obj.Object != nil {
 		o := obj.Object
-		if _, ok := o.get(key); !ok {
+		desc, ok := nativeOwnDescriptor(o, key)
+		if !ok {
 			return boolValue(true), nil
 		}
-		if o.frozen {
-			return NativeValue{}, nativeTypeError("cannot delete frozen property")
+		if !desc.configurable {
+			return NativeValue{}, nativeTypeError("cannot delete non-configurable property")
 		}
 		names := []string{}
 		values := []NativeValue{}
-		o.rangeValues(func(name string, value NativeValue) bool {
-			if name != key {
-				names = append(names, name)
-				values = append(values, value)
+		if o.shape != nil {
+			for i, name := range o.shape.names {
+				if name != key {
+					value, _ := o.getSlot(i)
+					names = append(names, name)
+					values = append(values, value)
+				}
 			}
-			return true
-		})
+		}
 		replacement := newNativeObjectOrdered(names, values)
 		replacement.data = o.data
+		replacement.properties = o.properties
+		if props := replacement.properties; props != nil {
+			delete(props.accessors, key)
+			delete(props.nonEnumerable, key)
+			delete(props.nonWritable, key)
+			delete(props.nonConfigurable, key)
+		}
 		*o = *replacement
 		return boolValue(true), nil
 	}

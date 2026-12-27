@@ -9,7 +9,7 @@ var nativeErrorPrototypes struct {
 
 func isNativeErrorFamily(name string) bool {
 	switch name {
-	case "Error", "TypeError", "RangeError", "SyntaxError":
+	case "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError":
 		return true
 	default:
 		return false
@@ -19,7 +19,7 @@ func isNativeErrorFamily(name string) bool {
 func nativeErrorPrototype(name string) *nativeObject {
 	nativeErrorPrototypes.Do(func() {
 		nativeErrorPrototypes.values = make(map[string]*nativeObject)
-		for _, family := range []string{"Error", "TypeError", "RangeError", "SyntaxError"} {
+		for _, family := range []string{"Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError"} {
 			prototype := nativeObjectValue(nil).Object
 			prototype.data = &nativeErrorPrototypeFamily{name: family}
 			prototype.set("name", stringValue(family))
