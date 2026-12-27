@@ -1,0 +1,171 @@
+{
+  "test262_revision": "3bdf15a6e251c469fea90cc613486b84272785a7",
+  "profile": "strict-module-adapted-v1",
+  "cases": [
+    {
+      "category": "values-and-control",
+      "path": "language/statements/while/S12.6.2_A1.js"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/statements/while/S12.6.2_A10.js"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/statements/while/S12.6.2_A11.js"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/logical-and/S11.11.1_A1.js"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/logical-and/S11.11.1_A2.1_T1.js"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/logical-and/S11.11.1_A2.1_T2.js"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/conditional/S11.12_A1.js"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/conditional/S11.12_A2.1_T1.js"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/conditional/S11.12_A2.1_T2.js"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/addition/S11.6.1_A1.js"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/addition/S11.6.1_A2.1_T1.js"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/addition/S11.6.1_A2.1_T2.js"
+    },
+    {
+      "category": "objects-and-descriptors",
+      "path": "built-ins/Object/defineProperty/15.2.3.6-0-1.js"
+    },
+    {
+      "category": "objects-and-descriptors",
+      "path": "built-ins/Object/defineProperty/15.2.3.6-1-1.js"
+    },
+    {
+      "category": "objects-and-descriptors",
+      "path": "built-ins/Object/defineProperty/15.2.3.6-1-2.js"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/statements/class/class-name-ident-static.js"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/statements/class/class-name-ident-await-module.js"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/statements/class/accessor-name-inst-computed-yield-expr.js"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/expressions/function/dflt-params-arg-val-not-undefined.js"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/expressions/function/dflt-params-arg-val-undefined.js"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/expressions/function/dflt-params-ref-prior.js"
+    },
+    {
+      "category": "iterators-and-generators",
+      "path": "language/statements/for-of/array.js"
+    },
+    {
+      "category": "iterators-and-generators",
+      "path": "language/statements/for-of/Array.prototype.entries.js"
+    },
+    {
+      "category": "iterators-and-generators",
+      "path": "language/statements/for-of/Array.prototype.Symbol.iterator.js"
+    },
+    {
+      "category": "iterators-and-generators",
+      "path": "language/expressions/generators/default-proto.js"
+    },
+    {
+      "category": "iterators-and-generators",
+      "path": "language/expressions/generators/dflt-params-arg-val-undefined.js"
+    },
+    {
+      "category": "iterators-and-generators",
+      "path": "language/expressions/generators/prototype-value.js"
+    },
+    {
+      "category": "bigint-and-symbol",
+      "path": "built-ins/BigInt/constructor-empty-string.js"
+    },
+    {
+      "category": "bigint-and-symbol",
+      "path": "built-ins/BigInt/constructor-from-binary-string.js"
+    },
+    {
+      "category": "bigint-and-symbol",
+      "path": "built-ins/BigInt/constructor-coercion.js"
+    },
+    {
+      "category": "bigint-and-symbol",
+      "path": "built-ins/Symbol/constructor.js"
+    },
+    {
+      "category": "bigint-and-symbol",
+      "path": "built-ins/Symbol/desc-to-string.js"
+    },
+    {
+      "category": "bigint-and-symbol",
+      "path": "built-ins/Symbol/auto-boxing-strict.js"
+    },
+    {
+      "category": "promises",
+      "path": "built-ins/Promise/resolve/resolve-non-thenable.js"
+    },
+    {
+      "category": "promises",
+      "path": "built-ins/Promise/resolve/resolve-thenable.js"
+    },
+    {
+      "category": "promises",
+      "path": "built-ins/Promise/resolve/resolve-self.js"
+    },
+    {
+      "category": "esm",
+      "path": "language/module-code/eval-export-cls-semi.js"
+    },
+    {
+      "category": "esm",
+      "path": "language/module-code/early-dup-export-decl.js"
+    },
+    {
+      "category": "esm",
+      "path": "language/module-code/eval-export-dflt-expr-cls-anon.js",
+      "defer": "relative .js module graph and self-import require a dedicated Test262 module host"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/statements/class/scope-name-lex-open-no-heritage.js"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/statements/class/static-init-expr-this.js"
+    }
+  ]
+}

@@ -523,7 +523,7 @@ func (l *completeTypeScriptLowerer) lowerVariableDeclarationList(node TypeScript
 		}
 		temp := l.tmp("destructure")
 		out = append(out, VarDecl{Name: temp, Value: value})
-		bindings, err := l.destructure(*nameNode, Identifier{Name: temp}, exported)
+		bindings, err := l.destructure(*nameNode, Identifier{Name: temp}, kind, exported)
 		if err != nil {
 			return nil, err
 		}
@@ -532,7 +532,7 @@ func (l *completeTypeScriptLowerer) lowerVariableDeclarationList(node TypeScript
 	return out, nil
 }
 
-func (l *completeTypeScriptLowerer) destructure(pattern TypeScriptNode, source Expression, exported bool) ([]Statement, error) {
+func (l *completeTypeScriptLowerer) destructure(pattern TypeScriptNode, source Expression, kind string, exported bool) ([]Statement, error) {
 	list, err := l.base.lastDirectNodeList(pattern)
 	if err != nil || list == nil {
 		if err == nil {
@@ -570,7 +570,7 @@ func (l *completeTypeScriptLowerer) destructure(pattern TypeScriptNode, source E
 			} else {
 				rest = CallExpr{Callee: Identifier{Name: "__dou_object_rest"}, Args: excluded}
 			}
-			out = append(out, VarDecl{Name: name, Value: rest, Exported: exported})
+			out = append(out, VarDecl{Name: name, Value: rest, Kind: kind, Exported: exported})
 			continue
 		}
 		children, err := l.source.Children(item.Index)
@@ -630,7 +630,7 @@ func (l *completeTypeScriptLowerer) destructure(pattern TypeScriptNode, source E
 		if target != nil {
 			t := l.tmp("nested")
 			out = append(out, VarDecl{Name: t, Value: selected})
-			nested, err := l.destructure(*target, Identifier{Name: t}, exported)
+			nested, err := l.destructure(*target, Identifier{Name: t}, kind, exported)
 			if err != nil {
 				return nil, err
 			}
@@ -645,7 +645,7 @@ func (l *completeTypeScriptLowerer) destructure(pattern TypeScriptNode, source E
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, VarDecl{Name: name, Value: selected, Exported: exported})
+		out = append(out, VarDecl{Name: name, Value: selected, Kind: kind, Exported: exported})
 	}
 	return out, nil
 }
@@ -769,7 +769,7 @@ func (l *completeTypeScriptLowerer) lowerParameters(node TypeScriptNode) ([]stri
 			})
 		}
 		if binding.Kind != TypeScriptKindIdentifier {
-			bindings, err := l.destructure(*binding, Identifier{Name: paramName}, false)
+			bindings, err := l.destructure(*binding, Identifier{Name: paramName}, "", false)
 			if err != nil {
 				return nil, nil, err
 			}

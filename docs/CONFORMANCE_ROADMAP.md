@@ -23,3 +23,11 @@ Publishing alpha builds is independent of full conformance. No production,
 full TypeScript, or Test262 conformance claim follows from a green alpha build.
 The upstream synchronization workflow must not advance the production compiler
 pin until the candidate passes its own frontend and runtime verification.
+
+## M11 delivery
+
+The first increment implements a pinned Test262 diagnostic sample and runner,
+CI JSON reports, optional pass-regression comparison, and focused core
+semantic fixes. See [BDD](milestones/M11/BDD.md) and [SDD](milestones/M11/SDD.md).
+The diagnostic profile is not a conforming Test262 host; C2–C6 remain open
+until their acceptance criteria and expanded corpus evidence are met.

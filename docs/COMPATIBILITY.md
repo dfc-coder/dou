@@ -92,12 +92,9 @@ TypeScript/installed-ESM integration fixture in `m10_typescript_test.go`.
   semantics remain to be conformed.
 - Known gaps found by differential review (identical before and after the
   call-path optimization; not yet fixed):
-  - Immutability is not enforced for `const` bindings created by destructuring,
-    a class's own name inside its methods, or a named function expression's
-    name; `x += 1` on a function declaration is also accepted.
-  - `x++` on an undeclared name raises `ReferenceError: Cannot access ... before
-    initialization` instead of `x is not defined`, and `x++` on a `const` throws
-    before calling a user `valueOf`.
+  - Immutability is not enforced for a class's own name inside its methods or
+    a named function expression's name; `x += 1` on a function declaration is
+    also accepted.
   - Floating-point exponentiation (`**`) can differ from V8 in the last digit.
   - Not supported: labeled statements, array-destructuring assignment,
     `Function.prototype.call/apply/bind`, `new.target`, `super(...spread)`,
@@ -142,3 +139,14 @@ Start with deterministic positive cases compatible with the current module and
 host contract. Keep unsupported harness features and built-ins explicit. Do not
 count skipped cases as passing or claim Test262 conformance until the original
 suite has been run.
+
+## M11 diagnostic increment
+
+The M11 runner executes a pinned, curated Test262 sample through the existing
+native TypeScript entry path, with upstream harness files and explicit host
+adaptation. Results are diagnostic, not full Test262 conformance. The JSON
+artifact records passes, failures, unsupported cases, harness errors and
+limits separately; see [M11 SDD](milestones/M11/SDD.md). New differential
+fixtures cover immutable destructured bindings, unresolved update names and
+coercion before const update rejection. Complete Script/Realm variants,
+negative phases and module graph fixtures remain pending.
