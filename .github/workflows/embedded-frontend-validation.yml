@@ -9,8 +9,6 @@ on:
       - 'tools/test262*'
       - 'conformance/**'
       - '.github/workflows/embedded-frontend-validation.yml'
-  push:
-    branches: ['feat/embedded-conformance']
   workflow_dispatch:
 
 permissions:

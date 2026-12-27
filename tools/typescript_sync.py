@@ -13,7 +13,8 @@ UPSTREAM = "microsoft/TypeScript"
 FORK = "dfc-coder/TypeScript"
 DOU = "dfc-coder/dou"
 INTEGRATION = "dou-integration"
-HARNESS = "research/embed-native-typescript-frontend"
+HARNESS = "research/typescript-api-v10"
+MAX_BRIDGE_REPAIRS = 8
 
 
 def sha(value: str) -> str:
@@ -66,9 +67,46 @@ def is_ancestor(comparison: dict, ancestor: str) -> bool:
 
 
 def check_candidate(candidate: str, integration: str, upstream: str) -> None:
-    commit = api(f"repos/{FORK}/git/commits/{sha(candidate)}")
-    if [parent["sha"] for parent in commit["parents"]] != [sha(integration), sha(upstream)]:
-        raise RuntimeError("Candidate has unexpected parents; refusing to reuse or overwrite it")
+    """Allow the exact sync merge plus a bounded, bridge-only repair chain."""
+    current = sha(candidate)
+    expected = [sha(integration), sha(upstream)]
+    for _ in range(MAX_BRIDGE_REPAIRS + 1):
+        commit = api(f"repos/{FORK}/git/commits/{current}")
+        parents = [sha(parent["sha"]) for parent in commit["parents"]]
+        if parents == expected:
+            return
+        if len(parents) != 1:
+            break
+        details = api(f"repos/{FORK}/commits/{current}?per_page=100")
+        files = details.get("files", [])
+        # A truncated response cannot establish that every path is a bridge
+        # repair. Reject any changes or renames outside the Dou-owned bridge.
+        if not files or len(files) >= 100:
+            break
+        if any(
+            not file["filename"].startswith("tsc/doubridge/")
+            or (file.get("previous_filename") is not None
+                and not file["previous_filename"].startswith("tsc/doubridge/"))
+            for file in files
+        ):
+            break
+        current = parents[0]
+    raise RuntimeError("Candidate has unexpected ancestry or non-bridge repairs; refusing to reuse or overwrite it")
+
+
+def harness_revision() -> str:
+    # CI validates the same immutable Dou workflow revision. Local planning
+    # retains the explicitly identified research harness as a fallback.
+    requested = os.environ.get("DOU_SYNC_HARNESS_SHA")
+    return sha(requested) if requested else head(DOU, HARNESS)
+
+
+def candidate_outputs(candidate: str, branch: str, upstream: str, integration: str) -> dict[str, str]:
+    module = api(f"repos/{FORK}/contents/tsc/go.mod?ref={candidate}")
+    version = go_version(base64.b64decode(module["content"]).decode())
+    return {"candidate": candidate, "branch": branch, "upstream": upstream,
+            "integration": integration, "go_version": version,
+            "harness": harness_revision()}
 
 
 def go_version(source: str) -> str:
@@ -98,8 +136,8 @@ def prepare(apply: bool) -> dict[str, str]:
         else:
             print(f"Dry-run: mirror needs fast-forward {mirror} -> {upstream}")
     if integration == upstream or is_ancestor(compare(FORK, integration, upstream), upstream):
-        print("Integration already contains upstream")
-        return {}
+        print("Integration already contains upstream; validate the current integration")
+        return candidate_outputs(integration, INTEGRATION, upstream, integration)
     branch = branch_name(upstream, integration)
     candidate = head(FORK, branch, missing_ok=True)
     if not candidate:
@@ -118,11 +156,7 @@ def prepare(apply: bool) -> dict[str, str]:
              "commit_message": f"Merge Microsoft TypeScript {upstream} into Dou integration candidate"})
         candidate = head(FORK, branch)
     check_candidate(candidate, integration, upstream)
-    module = api(f"repos/{FORK}/contents/tsc/go.mod?ref={candidate}")
-    version = go_version(base64.b64decode(module["content"]).decode())
-    return {"candidate": candidate, "branch": branch, "upstream": upstream,
-            "integration": integration, "go_version": version,
-            "harness": head(DOU, HARNESS)}
+    return candidate_outputs(candidate, branch, upstream, integration)
 
 
 def publish(candidate: str, branch: str, integration: str, upstream: str,

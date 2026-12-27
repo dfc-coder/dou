@@ -1,9 +1,10 @@
+import base64
 import unittest
 from unittest.mock import patch
 
 import typescript_sync as sync
 
-A, B, C = "a" * 40, "b" * 40, "c" * 40
+A, B, C, D = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 
 
 class SyncTests(unittest.TestCase):
@@ -31,6 +32,28 @@ class SyncTests(unittest.TestCase):
             sync.check_candidate(C, B, A)
 
     @patch.object(sync, "api")
+    def test_candidate_accepts_only_bridge_repair_chain(self, api):
+        api.side_effect = [
+            {"parents": [{"sha": C}]},
+            {"files": [{"filename": "tsc/doubridge/program.go"}]},
+            {"parents": [{"sha": A}, {"sha": B}]},
+        ]
+        sync.check_candidate(D, A, B)
+
+    @patch.object(sync, "api")
+    def test_candidate_rejects_non_bridge_changes_and_renames(self, api):
+        for file in (
+            {"filename": "tsc/internal/compiler/program.go"},
+            {"filename": "tsc/doubridge/program.go", "previous_filename": "tsc/internal/program.go"},
+        ):
+            api.side_effect = [
+                {"parents": [{"sha": C}]},
+                {"files": [file]},
+            ]
+            with self.assertRaises(RuntimeError):
+                sync.check_candidate(D, A, B)
+
+    @patch.object(sync, "api")
     @patch.object(sync, "head", side_effect=[A, B, C])
     @patch.object(sync, "compare", return_value={"merge_base_commit": {"sha": C}})
     def test_divergent_mirror_refused_before_write(self, compare, head, api):
@@ -41,10 +64,16 @@ class SyncTests(unittest.TestCase):
 
     @patch.object(sync, "api")
     @patch.object(sync, "head", side_effect=[A, A, A])
-    def test_noop_if_integration_is_current(self, head, api):
-        api.return_value = {"parent": {"full_name": sync.UPSTREAM}}
-        self.assertEqual(sync.prepare(False), {})
-        api.assert_called_once_with(f"repos/{sync.FORK}")
+    @patch.dict("os.environ", {"DOU_SYNC_HARNESS_SHA": D})
+    def test_validation_if_integration_is_current(self, head, api):
+        api.side_effect = [
+            {"parent": {"full_name": sync.UPSTREAM}},
+            {"content": base64.b64encode(b"module github.com/microsoft/TypeScript/tsc\n\ngo 1.27\n").decode()},
+        ]
+        outputs = sync.prepare(False)
+        self.assertEqual(outputs["candidate"], A)
+        self.assertEqual(outputs["branch"], sync.INTEGRATION)
+        self.assertEqual(outputs["harness"], D)
 
 
 if __name__ == "__main__":
