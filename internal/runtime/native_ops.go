@@ -492,20 +492,20 @@ func (f *nativeFrame) opUpdateLocal(ins *module.NativeInstruction) error {
 		return err
 	}
 	if env == nil {
-		return nativeTDZError(ins.Text)
+		return nativeReferenceError(ins.Text + " is not defined")
 	}
 	value := env.read(slot, ins.Text)
 	if value.Kind == nativeUninitializedKind {
 		return nativeTDZError(ins.Text)
-	}
-	if env.constants[ins.Text] {
-		return nativeTypeError("Assignment to constant variable.")
 	}
 	n := value.Number
 	if value.Kind != NativeNumber {
 		if n, err = f.toNumber(value); err != nil {
 			return err
 		}
+	}
+	if env.constants[ins.Text] {
+		return nativeTypeError("Assignment to constant variable.")
 	}
 	updated := numberValue(n + ins.Number)
 	env.write(slot, ins.Text, updated)

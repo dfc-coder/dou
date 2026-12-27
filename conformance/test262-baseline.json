@@ -1,0 +1,609 @@
+{
+  "schema_version": 1,
+  "profile": "strict-module-adapted-v1",
+  "test262_revision": "3bdf15a6e251c469fea90cc613486b84272785a7",
+  "manifest_sha256": "03fed53268ca5ec556c9500b45b1a0e7478f72c527bd48c6acf6e70c2d6158ad",
+  "frontend_revision": "cf7b9361a33fa0c8e1afa3cf45fde29c9ab23ec0",
+  "dou_version": "dou version v0.0.0-20261227145417-4ecb92360d7c+dirty",
+  "dou_sha256": "068bf0f3f1c23cca163f55556509a41a1951b9541a12fac1337bec6c23f4512e",
+  "counts": {
+    "diagnostic_pass": 10,
+    "diagnostic_fail": 27,
+    "unsupported": 4
+  },
+  "categories": {
+    "values-and-control": {
+      "diagnostic_pass": 3,
+      "diagnostic_fail": 9
+    },
+    "objects-and-descriptors": {
+      "diagnostic_fail": 3
+    },
+    "functions-and-classes": {
+      "unsupported": 2,
+      "diagnostic_fail": 3,
+      "diagnostic_pass": 3
+    },
+    "iterators-and-generators": {
+      "diagnostic_pass": 1,
+      "diagnostic_fail": 5
+    },
+    "bigint-and-symbol": {
+      "diagnostic_fail": 6
+    },
+    "promises": {
+      "diagnostic_pass": 2,
+      "diagnostic_fail": 1
+    },
+    "esm": {
+      "diagnostic_pass": 1,
+      "unsupported": 2
+    }
+  },
+  "evidence": {
+    "workflow_run": "https://github.com/dfc-coder/dou/actions/runs/52125995115",
+    "artifact_id": 17981969031,
+    "head_sha": "74717f446898dc55b3f7e7ef3028eebc6ed32e95",
+    "report_sha256": "793c5cc7fc09ae6a3d1b5582dfd67add8c754f8dbdb97c4339ce4e737fd5c427"
+  },
+  "cases": [
+    {
+      "category": "values-and-control",
+      "path": "language/statements/while/S12.6.2_A1.js",
+      "sha256": "5632a2fb1b7a1fa6c0add6eb5ed6ed9b8633a626684efa2273f96ae561caa0ad",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_pass",
+      "reason": ""
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/statements/while/S12.6.2_A10.js",
+      "sha256": "4a1959e0eada4b9034eb99f005dbcf0634676d64f3eb3e499c037d2531118dab",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_pass",
+      "reason": ""
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/statements/while/S12.6.2_A11.js",
+      "sha256": "f8ec314f52934e54242be77fed4ddc26de3b19331ffea06a7ed5e1ca4fdb70f3",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_pass",
+      "reason": ""
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/logical-and/S11.11.1_A1.js",
+      "sha256": "8e7b943542b5c7ec0c0d88e473d3675f1b2dec631f93ffdab1844382c1d36e9d",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/logical-and/S11.11.1_A2.1_T1.js",
+      "sha256": "6319b51794ca2cae14358ea649e6adfe8f3458ddf41f0ac1c8ff98a7bb10a8bf",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/logical-and/S11.11.1_A2.1_T2.js",
+      "sha256": "7d6b34258486cb33726a7c9199615f368d8996ccb3e9ffba6e346e73e3906f69",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/conditional/S11.12_A1.js",
+      "sha256": "39f1061c03578012e0acb3c5aed3886a83cc5c3bdd2ebddcd020bceaaa4f328e",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/conditional/S11.12_A2.1_T1.js",
+      "sha256": "2a89818301759d79eb6742d36697478ced682e488d8271ee64a5e8887c13e590",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/conditional/S11.12_A2.1_T2.js",
+      "sha256": "9e47cf9637666ab7fcc9e0d51abb50cb74a07cb362aa77e55cdaf74bfb3b2f31",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/addition/S11.6.1_A1.js",
+      "sha256": "e19b6800a638faf54237a41ab7b772d65176ed29b5d9284fcb6f0bfc38b1dd92",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/addition/S11.6.1_A2.1_T1.js",
+      "sha256": "c5e5c7f7ab9b89a6e546dc74480de8d67f866706979b5afcfdf33553091da08c",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "values-and-control",
+      "path": "language/expressions/addition/S11.6.1_A2.1_T2.js",
+      "sha256": "d11183b387b45262c3f3954964ae29a9bfbb7d58d6de2c3e1629d6a3d2738026",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "objects-and-descriptors",
+      "path": "built-ins/Object/defineProperty/15.2.3.6-0-1.js",
+      "sha256": "37665a089b459c2dccda75f4ecf997bd058ed12903b0009e4d6ec8a04ba6db8c",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "objects-and-descriptors",
+      "path": "built-ins/Object/defineProperty/15.2.3.6-1-1.js",
+      "sha256": "f41721d23e01ec11409dc2c56a4ee437e75086c80b947da0107e53755901760c",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "objects-and-descriptors",
+      "path": "built-ins/Object/defineProperty/15.2.3.6-1-2.js",
+      "sha256": "8771a38799d829cbde2ff9fc6af5d26f85d4d5bfba227753325041f11eae2745",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/statements/class/class-name-ident-static.js",
+      "sha256": "04d24cb0b646cf244fdde005cf3c6ecf6ae82897265ab3e1fe5cab7a4d6f6a64",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": {
+        "phase": "parse",
+        "type": "SyntaxError"
+      },
+      "status": "unsupported",
+      "reason": "negative phase/error typing requires a dedicated host"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/statements/class/class-name-ident-await-module.js",
+      "sha256": "ea1e0387dca386e8ba340eeee172d1f79e1586908e3a5c833c2d9375add9f29b",
+      "variant": "module",
+      "flags": [
+        "module"
+      ],
+      "features": [],
+      "includes": [],
+      "negative": {
+        "phase": "parse",
+        "type": "SyntaxError"
+      },
+      "status": "unsupported",
+      "reason": "negative phase/error typing requires a dedicated host"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/statements/class/accessor-name-inst-computed-yield-expr.js",
+      "sha256": "3d9d6eee23c8c37bb154a7cb9e0a20d39e6120e79f6b23402a1bd30c4a49f5fe",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [
+        "generators"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/expressions/function/dflt-params-arg-val-not-undefined.js",
+      "sha256": "9156dea992aeb752f3f0dc8c06b6e0336057b1d431f0920650a1caa8b562e827",
+      "variant": "strict-adapted",
+      "flags": [
+        "generated"
+      ],
+      "features": [
+        "default-parameters"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_pass",
+      "reason": ""
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/expressions/function/dflt-params-arg-val-undefined.js",
+      "sha256": "221faec490ee78b55667732e4a5955ca9f5f88cbcb04a05c6b18a866cfaf5dfa",
+      "variant": "strict-adapted",
+      "flags": [
+        "generated"
+      ],
+      "features": [
+        "default-parameters"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_pass",
+      "reason": ""
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/expressions/function/dflt-params-ref-prior.js",
+      "sha256": "eb92dd1510e21d8bc8aa04cd2367dee789efe6e77b7aed78fb80cb9c9e994802",
+      "variant": "strict-adapted",
+      "flags": [
+        "generated"
+      ],
+      "features": [
+        "default-parameters"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_pass",
+      "reason": ""
+    },
+    {
+      "category": "iterators-and-generators",
+      "path": "language/statements/for-of/array.js",
+      "sha256": "79a771f2739e8f33b488bffafe21c93c8ea5c5fc35e2a1077e3b7f4eca921160",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_pass",
+      "reason": ""
+    },
+    {
+      "category": "iterators-and-generators",
+      "path": "language/statements/for-of/Array.prototype.entries.js",
+      "sha256": "78010243b30f8dbe1e914f45f34107470987077ce7d723e7a079e8fc5e313671",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "iterators-and-generators",
+      "path": "language/statements/for-of/Array.prototype.Symbol.iterator.js",
+      "sha256": "bc68107225957aa6e07eddd034e7fd96d09ddd9caf933e21e99e76d4a349f0c3",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [
+        "Symbol.iterator"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "iterators-and-generators",
+      "path": "language/expressions/generators/default-proto.js",
+      "sha256": "4320eac48a46f037e6772e0b1f6b92088a93df3f26f7478cde7553e17b593717",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [
+        "generators"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "iterators-and-generators",
+      "path": "language/expressions/generators/dflt-params-arg-val-undefined.js",
+      "sha256": "5d04df6f0c2a9ca8ea5df6de7a369c173ea65943e84edaebef26f5e033efa124",
+      "variant": "strict-adapted",
+      "flags": [
+        "generated"
+      ],
+      "features": [
+        "default-parameters",
+        "generators"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "iterators-and-generators",
+      "path": "language/expressions/generators/prototype-value.js",
+      "sha256": "accf5276e76dda02ffcbd80da0f761a4ebe27d8d178d56014895b25b58a9605c",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [
+        "generators"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "bigint-and-symbol",
+      "path": "built-ins/BigInt/constructor-empty-string.js",
+      "sha256": "c5e0a0643e987a04eeff42f778b2de1efeaf15766010d29cfcd86431134f8dac",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [
+        "BigInt"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "bigint-and-symbol",
+      "path": "built-ins/BigInt/constructor-from-binary-string.js",
+      "sha256": "5fa4299724f325c0bacf1938ece2c9b8c11be5c6eaee937bd744a85af45d93c5",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [
+        "BigInt"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "bigint-and-symbol",
+      "path": "built-ins/BigInt/constructor-coercion.js",
+      "sha256": "407bab3c44668b78024f447dbbc4a78cdb5073f17189e1ff87f77b06ceb9abcd",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [
+        "BigInt"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "bigint-and-symbol",
+      "path": "built-ins/Symbol/constructor.js",
+      "sha256": "a2228d73ebc0ac6292fb39509f4091664871acedc7d114e1e18881d0a68b24f7",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [
+        "Symbol"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "bigint-and-symbol",
+      "path": "built-ins/Symbol/desc-to-string.js",
+      "sha256": "19da3b9a189b630233972dd3164144b8e0768316547bdafae120689746b80549",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [
+        "Symbol"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "bigint-and-symbol",
+      "path": "built-ins/Symbol/auto-boxing-strict.js",
+      "sha256": "a81ab965aa3c420b321518c3564c7b7601e63bf18ab5c7759e6096c49093d154",
+      "variant": "strict-adapted",
+      "flags": [
+        "onlyStrict"
+      ],
+      "features": [
+        "Symbol"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "promises",
+      "path": "built-ins/Promise/resolve/resolve-non-thenable.js",
+      "sha256": "f7c337b3f3a1293f793d4eefb6bea2c05a6d6ce4a881db57f284b5cb6ab3ba37",
+      "variant": "strict-adapted",
+      "flags": [
+        "async"
+      ],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_pass",
+      "reason": ""
+    },
+    {
+      "category": "promises",
+      "path": "built-ins/Promise/resolve/resolve-thenable.js",
+      "sha256": "02d1ae43c40e0fb897c3c1c34863a67cae101602737a6faf67be1ab4f9cd2d4b",
+      "variant": "strict-adapted",
+      "flags": [
+        "async"
+      ],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_pass",
+      "reason": ""
+    },
+    {
+      "category": "promises",
+      "path": "built-ins/Promise/resolve/resolve-self.js",
+      "sha256": "5dee36e6c1d3f2b90b6036d9b073250630d6e984733e17599771036904fa032c",
+      "variant": "strict-adapted",
+      "flags": [
+        "async"
+      ],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "esm",
+      "path": "language/module-code/eval-export-cls-semi.js",
+      "sha256": "793ff8ee409d129b4a974b2171542c9b96b784a0aba17cb5f26947657cb22038",
+      "variant": "module",
+      "flags": [
+        "module"
+      ],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_pass",
+      "reason": ""
+    },
+    {
+      "category": "esm",
+      "path": "language/module-code/early-dup-export-decl.js",
+      "sha256": "32ecbf5b749af83757b28c851d8f98ed9b9d014a2025eb5d200ba0525899e5af",
+      "variant": "module",
+      "flags": [
+        "module"
+      ],
+      "features": [
+        "generators"
+      ],
+      "includes": [],
+      "negative": {
+        "phase": "parse",
+        "type": "SyntaxError"
+      },
+      "status": "unsupported",
+      "reason": "negative phase/error typing requires a dedicated host"
+    },
+    {
+      "category": "esm",
+      "path": "language/module-code/eval-export-dflt-expr-cls-anon.js",
+      "sha256": "b5fa8a12655de8b56d7a6c6c30c7686988acdc3b7f557052adb4d1ad9633c1d3",
+      "variant": "module",
+      "flags": [
+        "module"
+      ],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "unsupported",
+      "reason": "relative .js module graph and self-import require a dedicated Test262 module host"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/statements/class/scope-name-lex-open-no-heritage.js",
+      "sha256": "5cb9c7b6839de82d508b72e06cbb1ff8430f899ebbf2e9efd5a9e6b5b96684ae",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    },
+    {
+      "category": "functions-and-classes",
+      "path": "language/statements/class/static-init-expr-this.js",
+      "sha256": "c8db925f8008b054a4036b2d9c085ff29075ab4d478cf885a875321c88fe00cc",
+      "variant": "strict-adapted",
+      "flags": [],
+      "features": [
+        "class-static-block"
+      ],
+      "includes": [],
+      "negative": null,
+      "status": "diagnostic_fail",
+      "reason": "nonzero exit"
+    }
+  ]
+}

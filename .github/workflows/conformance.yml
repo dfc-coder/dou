@@ -1,0 +1,83 @@
+name: M11 Test262 diagnostics
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test262:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.x'
+          cache: true
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install diagnostic runner dependency
+        run: python -m pip install -r tools/requirements-test262.txt
+      - name: Test the diagnostic runner
+        run: python -m unittest discover -s tools -p test_test262_runner.py -v
+      - name: Install pinned Microsoft native TypeScript frontend
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          mkdir -p "$RUNNER_TEMP/dou-tools"
+          GOBIN="$RUNNER_TEMP/dou-tools" go install github.com/microsoft/TypeScript/tsc/cmd/tsc@cf7b9361a33fa0c8e1afa3cf45fde29c9ab23ec0
+          echo "DOU_TYPESCRIPT_COMPILER=$RUNNER_TEMP/dou-tools/tsc" >> "$GITHUB_ENV"
+      - name: Build native Dou
+        env:
+          CGO_ENABLED: '0'
+        run: go build -o "$RUNNER_TEMP/dou-tools/dou" ./cmd/dou
+      - name: Check out immutable Test262 corpus
+        uses: actions/checkout@v6
+        with:
+          repository: tc39/test262
+          ref: 3bdf15a6e251c469fea90cc613486b84272785a7
+          path: .test262
+          persist-credentials: false
+          sparse-checkout: |
+            harness
+            test/language/statements/while
+            test/language/expressions/logical-and
+            test/language/expressions/conditional
+            test/language/expressions/addition
+            test/built-ins/Object/defineProperty
+            test/language/statements/class
+            test/language/expressions/function
+            test/language/statements/for-of
+            test/language/expressions/generators
+            test/built-ins/BigInt
+            test/built-ins/Symbol
+            test/built-ins/Promise/resolve
+            test/language/module-code
+      - name: Generate diagnostic baseline
+        run: |
+          python tools/test262_runner.py \
+            --dou "$RUNNER_TEMP/dou-tools/dou" --suite .test262 \
+            --frontend-revision cf7b9361a33fa0c8e1afa3cf45fde29c9ab23ec0 \
+            --baseline conformance/test262-baseline.json \
+            --out conformance/test262-results.json | tee conformance-summary.txt
+        shell: bash
+      - name: Publish job summary
+        if: always()
+        run: |
+          if test -f conformance-summary.txt; then
+            { echo '## M11 — Diagnostic Test262 sample'; echo 'Not full ECMAScript conformance.'; echo '~~~'; cat conformance-summary.txt; echo '~~~'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: m11-test262-diagnostics
+          path: conformance/test262-results.json
+          if-no-files-found: error
